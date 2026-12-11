@@ -1,0 +1,306 @@
+"""Data objects, option types and timestamp helpers of the :mod:`arquivo` package.
+
+Arquivo.pt writes every capture time as a 14-digit UTC timestamp,
+``YYYYMMDDhhmmss`` (for example ``20000511203001``), and accepts shorter
+prefixes (``2000``, ``200005``, ``20000511``) in its date filters.
+:func:`api_timestamp` turns the dates callers pass into that form, and
+:func:`parse_timestamp` reads it back as a time-zone-aware UTC datetime.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, TypedDict
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+#: What the date arguments accept: a timestamp prefix as text or a number
+#: (``"2000"``, ``2000``, ``"2000-05-11"``, ``"20000511203001"``), a
+#: :class:`datetime.date` or a :class:`datetime.datetime` (converted to UTC).
+type DateLike = str | int | date | datetime
+
+#: One name or several: ``"pdf"``, ``"pdf,doc"`` or ``["pdf", "doc"]``.
+type Names = str | Sequence[str]
+
+# The format of a valid timestamp prefix, by length: year, month, day, hour,
+# minute, second.
+_PREFIX_FORMATS = {
+    4: "%Y",
+    6: "%Y%m",
+    8: "%Y%m%d",
+    10: "%Y%m%d%H",
+    12: "%Y%m%d%H%M",
+    14: "%Y%m%d%H%M%S",
+}
+
+# Separators callers commonly write in dates and times; Arquivo.pt wants
+# digits only.
+_SEPARATORS = re.compile(r"[-:/ TZ.]")
+
+# A charset named in a Content-Type header or an HTML <meta> tag.
+_CHARSET = re.compile(rb"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+
+# Only the head of a page is searched for a <meta> charset.
+_SNIFF_BYTES = 4096
+
+
+def api_timestamp(value: DateLike) -> str:
+    """Convert a date into the digits-only timestamp Arquivo.pt expects.
+
+    Args:
+        value: A timestamp prefix (``"2000"``, ``200005``, ``"2000-05-11"``,
+            ``"2000-05-11T20:30:01"``, ``"20000511203001"``), a
+            :class:`~datetime.date`, or a :class:`~datetime.datetime` (an aware
+            one is converted to UTC; a naive one is taken as UTC).
+
+    Returns:
+        The timestamp: 4, 6, 8, 10, 12 or 14 digits.
+
+    Raises:
+        ValueError: If ``value`` is not a date or a timestamp prefix.
+    """
+    if isinstance(value, datetime):
+        moment = value.astimezone(UTC) if value.tzinfo is not None else value
+        return moment.strftime("%Y%m%d%H%M%S")
+    if isinstance(value, date):
+        return value.strftime("%Y%m%d")
+    if isinstance(value, bool):
+        msg = f"Expected a date or a timestamp, got {value!r}."
+        raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - bad value of an accepted union
+    text = _SEPARATORS.sub("", str(value).strip())
+    fmt = _PREFIX_FORMATS.get(len(text)) if text.isdigit() else None
+    try:
+        # strptime checks the month, day and time are real ones.
+        valid = fmt is not None and bool(datetime.strptime(text, fmt))  # ruff: ignore[call-datetime-strptime-without-zone] - only validates the digits
+    except ValueError:
+        valid = False
+    if not valid:
+        msg = (
+            f"Expected a timestamp such as 2000, 200005, 20000511 or "
+            f"20000511203001 (YYYYMMDDhhmmss, UTC), got {value!r}."
+        )
+        raise ValueError(msg)
+    return text
+
+
+def parse_timestamp(value: str) -> datetime:
+    """Read a 14-digit Arquivo.pt timestamp as a UTC datetime.
+
+    Args:
+        value: The timestamp, such as ``"20000511203001"``.
+
+    Returns:
+        The time-zone-aware UTC datetime.
+
+    Raises:
+        ValueError: If ``value`` is not ``YYYYMMDDhhmmss``.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by datetime.strptime
+    return datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+
+
+class SearchFilters(TypedDict, total=False):
+    """Filters of the full-text search (all optional).
+
+    Attributes:
+        from_date: Earliest capture date (``from``); a shorter prefix is the
+            start of its period.
+        to_date: Latest capture date (``to``); the service reads a shorter
+            prefix as the end of its period, so ``2005`` keeps all of 2005.
+        site: Sites to search (``siteSearch``). A bare host excludes its
+            subdomains; ``*.host`` includes them; paths are allowed.
+        doc_type: Document types (``type``): ``pdf``, ``doc``, ``xls``,
+            ``ppt``, ``ps``, ``htm``, ``rtf``, a MIME type or part of one.
+        collection: Collection identifiers (``collection``); a trailing ``*``
+            matches a prefix.
+        title: An exact, case-sensitive page title (``titleSearch``).
+        language: A two-letter ISO 639-1 code (``language``).
+        min_language_confidence: ``HIGH`` (the service's default with a
+            language), ``MEDIUM`` or ``LOW`` (``minLanguageConfidence``).
+        dedup_value: Most results per distinct ``dedup_field`` value
+            (``dedupValue``; the service's default is 2, ``-1`` turns
+            deduplication off).
+        dedup_field: ``title``, ``url``, ``collection``, ``type`` or
+            ``site`` (``dedupField``). The API documentation warns that this
+            parameter will change.
+        fields: Only these result fields (``fields``), such as
+            ``["title", "originalURL", "tstamp"]``.
+        snippet_max_length: Truncate snippets to this many characters
+            (``snippetMaxLength``; default 300, ``0`` for no limit).
+    """
+
+    from_date: DateLike
+    to_date: DateLike
+    site: Names
+    doc_type: Names
+    collection: Names
+    title: str
+    language: str
+    min_language_confidence: Literal["HIGH", "MEDIUM", "LOW"]
+    dedup_value: int
+    dedup_field: Literal["title", "url", "collection", "type", "site"]
+    fields: Names
+    snippet_max_length: int
+
+
+class ImageFilters(TypedDict, total=False):
+    """Filters of the image search (all optional).
+
+    Attributes:
+        from_date: Earliest capture date (``from``; the service's default is
+            1996).
+        to_date: Latest capture date (``to``; the service's default is the
+            end of last year).
+        site: Sites to search (``siteSearch``); ``*.host`` includes
+            subdomains.
+        image_type: Image types (``type``), such as ``jpeg``, ``png``,
+            ``gif`` or ``tiff``.
+        size: ``sm`` (up to 65,536 px²), ``md``, ``lg`` (over 810,000 px²)
+            or ``all`` (the default) (``size``).
+        collection: Collection identifiers (``collection``).
+        safe_search: Only images classified as safe for work (``safeSearch``;
+            the service's default is on).
+    """
+
+    from_date: DateLike
+    to_date: DateLike
+    site: Names
+    image_type: Names
+    size: Literal["sm", "md", "lg", "all"]
+    collection: Names
+    safe_search: bool
+
+
+class HistoryFilters(TypedDict, total=False):
+    """Options of the CDX (URL history) request (all optional).
+
+    Attributes:
+        match_type: ``exact`` (the default), ``prefix`` (every URL under a
+            path), ``host`` or ``domain`` (the host and its subdomains)
+            (``matchType``).
+        from_date: Earliest capture (``from``, inclusive).
+        to_date: Latest capture (``to``, inclusive; a prefix covers its whole
+            period).
+        filters: CDX filters, each ``[!][=|~]field:expression``, such as
+            ``"status:200"`` or ``"!mime:text/html"`` (repeatable ``filter``).
+        collapse_time: Collapse consecutive captures whose timestamps share
+            this many leading digits (``collapseTime``; ``8`` keeps one a
+            day).
+        sort: ``reverse`` (newest first) or ``closest`` (``sort``).
+        closest: Sort by distance from this time (``closest``; exact URLs
+            only).
+    """
+
+    match_type: Literal["exact", "prefix", "host", "domain"]
+    from_date: DateLike
+    to_date: DateLike
+    filters: Names
+    collapse_time: int
+    sort: Literal["reverse", "closest"]
+    closest: DateLike
+
+
+@dataclass(frozen=True)
+class ArchivedPage:
+    """One archived capture of a URL, as the replay service returned it.
+
+    Attributes:
+        url: The URL asked for.
+        requested_timestamp: The timestamp asked for.
+        timestamp: The timestamp of the capture served. The replay service
+            redirects to the closest capture, so it can differ from
+            ``requested_timestamp``; the redirect may shorten it to 12 digits.
+        archive_url: The final replay URL.
+        original_url: The URL as archived (it may differ from ``url`` in
+            scheme, ``www`` or port).
+        content: The body: the original bytes, or the replay with rewritten
+            links.
+        content_type: The ``Content-Type`` header, if any.
+        memento_datetime: The ``Memento-Datetime`` header, if any.
+    """
+
+    url: str
+    requested_timestamp: str
+    timestamp: str
+    archive_url: str
+    original_url: str
+    content: bytes
+    content_type: str | None
+    memento_datetime: datetime | None
+
+    @property
+    def captured_at(self) -> datetime | None:
+        """The capture time (UTC), or ``None`` if the timestamp is unreadable.
+
+        The replay service's redirect can name a shortened timestamp (12
+        digits, without the seconds); it is read to the precision given.
+        """
+        fmt = _PREFIX_FORMATS.get(len(self.timestamp))
+        if fmt is None:
+            return None
+        try:
+            return datetime.strptime(self.timestamp, fmt).replace(tzinfo=UTC)
+        except ValueError:
+            return None
+
+    @property
+    def encoding(self) -> str | None:
+        """The charset named in the ``Content-Type`` header or an HTML ``<meta>`` tag.
+
+        Archived pages often predate UTF-8 (``iso-8859-1`` is common) and the
+        replay header seldom names a charset, so the page's own ``<meta>``
+        tag is read too.
+        """
+        for source in (
+            (self.content_type or "").encode("ascii", "ignore"),
+            self.content[:_SNIFF_BYTES],
+        ):
+            if match := _CHARSET.search(source):
+                return match.group(1).decode("ascii")
+        return None
+
+    @property
+    def text(self) -> str:
+        """The body decoded with :attr:`encoding` (UTF-8 if none is named).
+
+        Undecodable bytes, and an unknown charset name, fall back to
+        replacement characters rather than an error.
+        """
+        try:
+            return self.content.decode(self.encoding or "utf-8", errors="replace")
+        except LookupError:
+            return self.content.decode("utf-8", errors="replace")
+
+    def save(self, path: str | Path) -> Path:
+        """Write the body, unchanged, to a file.
+
+        Args:
+            path: The destination; its parent folder must exist.
+
+        Returns:
+            The path written.
+        """
+        target = Path(path)
+        target.write_bytes(self.content)
+        return target
+
+    @staticmethod
+    def parse_memento_datetime(header: str | None) -> datetime | None:
+        """Parse a ``Memento-Datetime`` header (an HTTP date).
+
+        Args:
+            header: The header value, or ``None``.
+
+        Returns:
+            The aware datetime, or ``None`` when absent or unreadable.
+        """
+        if not header:
+            return None
+        try:
+            return parsedate_to_datetime(header)
+        except (TypeError, ValueError):
+            return None

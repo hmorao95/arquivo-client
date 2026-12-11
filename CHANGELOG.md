@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-11
+
+### Added
+
+- `ArquivoClient`, a typed wrapper over the public APIs of Arquivo.pt
+  (`https://arquivo.pt`), usable as a context manager.
+- `search()`, `search_page()` and `iter_search()`: full-text search
+  (`/textsearch`) with the documented filters (dates, sites, types,
+  collections, title, language, deduplication, fields), one page or every
+  page up to a hard cap of 10,000 results, skipping results repeated across
+  pages.
+- `metadata()` and `metadata_raw()`: the metadata of one capture
+  (`/textsearch?metadata=`).
+- `history()` and `history_raw()`: the CDX index of a URL (`/wayback/cdx`),
+  with `match_type` (exact, prefix, host, domain), date bounds, filters,
+  `collapse_time` and sorting.
+- `images()`, `images_page()` and `iter_images()`: image search
+  (`/imagesearch`).
+- `page()`: an archived capture (original bytes or the replay), as an
+  `ArchivedPage` with the capture actually served, its headers, a charset
+  guess and `save()`; `extracted_text()`: the text extracted from a capture.
+- Frames keep every raw field and add parsed UTC datetimes; `as_polars=True`
+  everywhere; `write()`, `to_csv()`, `to_excel()` and `to_parquet()` through
+  `wrapkit.io.write_frame`.
+- Retries for server errors and dropped connections; HTTP 429 is raised at
+  once as `ArquivoRateLimitError`. A throttle shared per host: one request per
+  second by default, never above the published 250 requests per minute
+  (`RATE_LIMIT`). No cache.
+- `ArquivoError`, `ArquivoHTTPError`, `ArquivoNotFoundError`,
+  `ArquivoRateLimitError` and `ArquivoResponseError`.
+- The `arquivo` command line (python-fire): `search`, `history`, `images`,
+  `metadata`, `text` and `page`, with `--out`, `--log-level`, `--log-file` and
+  `--requests-per-second`.
+- Network-free test suite on recorded real answers, one opt-in live test,
+  Sphinx docs, CI, docs and release-triggered publish workflows.
+
+[Unreleased]: https://github.com/hmorao95/arquivo-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/arquivo-client/releases/tag/v0.1.0

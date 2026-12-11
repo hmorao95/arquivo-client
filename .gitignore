@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Build artifacts
+dist/
+build/
+
+# Tooling caches / reports
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# CLI output (bare --out file names are written to outputs/)
+outputs/
+
+# Data / scratch output
+*.csv
+*.xlsx
+*.parquet
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Sphinx docs build output
+docs/_build/
+
+# Jupyter
+.ipynb_checkpoints/

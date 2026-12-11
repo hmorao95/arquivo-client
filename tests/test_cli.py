@@ -1,0 +1,284 @@
+"""Tests for the ``arquivo`` command line (python-fire), driven through ``main``."""
+
+from __future__ import annotations
+
+import io
+import logging
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import responses
+
+from arquivo.__main__ import _number, _utf8_pipes, cli, main
+from tests.conftest import (
+    BASE,
+    BP_STAMP,
+    BP_URL,
+    add_body,
+    add_json,
+    raw,
+    sent_params,
+    sent_url,
+)
+
+
+def _read(out: str) -> pd.DataFrame:
+    """Parse CSV output, keeping text columns as text."""
+    return pd.read_csv(io.StringIO(out), dtype=str)
+
+
+@pytest.mark.parametrize("bad", ["7", 7.5, True])
+def test_number_must_be_whole(bad):
+    """Only a whole number is accepted."""
+    with pytest.raises(ValueError, match="--limit"):
+        _number(bad, "limit")
+
+
+@responses.activate
+def test_search_prints_csv(capsys):
+    """``arquivo search`` prints CSV and returns it; filters are sent as typed."""
+    add_json(
+        "/textsearch",
+        "textsearch_bportugal",
+        params={
+            "q": "banco de portugal",
+            "maxItems": "20",
+            "offset": "0",
+            "from": "2000",
+            "to": "2005",
+            "siteSearch": "bportugal.pt",
+        },
+    )
+    out = main(
+        [
+            "search",
+            "banco de portugal",
+            "--from-date",
+            "2000",
+            "--to-date",
+            "2005",
+            "--site",
+            "bportugal.pt",
+            "--max-items",
+            "20",
+        ]
+    )
+    frame = _read(out)
+    assert frame["tstamp"].tolist()[0] == "20001019075900"
+    assert "bportugal.pt" in capsys.readouterr().out
+
+
+@responses.activate
+def test_search_query_with_comma_stays_text():
+    """A query with a comma is not split by Fire."""
+    add_json("/textsearch", "textsearch_bportugal")
+    main(["search", "lisboa, porto"])
+    assert sent_params(0)["q"] == "lisboa, porto"
+
+
+@responses.activate
+def test_search_to_file_in_outputs():
+    """A bare ``--out`` name is written under ``outputs/``."""
+    add_json("/textsearch", "textsearch_bportugal")
+    message = main(
+        ["search", "banco", "--all-pages", "--max-results", "2", "--out", "results.csv"]
+    )
+    assert message == f"Wrote 2 rows to {Path('outputs') / 'results.csv'}"
+    assert len(pd.read_csv(Path("outputs") / "results.csv")) == 2
+
+
+@responses.activate
+def test_search_filters_all_flags():
+    """Every search flag reaches the request."""
+    add_json("/textsearch", "textsearch_bportugal")
+    main(
+        [
+            "search",
+            "euro",
+            "--doc-type",
+            "pdf",
+            "--collection",
+            "IA",
+            "--language",
+            "pt",
+            "--offset",
+            "10",
+        ]
+    )
+    sent = sent_params(0)
+    assert (sent["type"], sent["collection"], sent["language"], sent["offset"]) == (
+        "pdf",
+        "IA",
+        "pt",
+        "10",
+    )
+
+
+@responses.activate
+def test_history(tmp_path):
+    """``arquivo history`` prints the captures; options reach the request."""
+    add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
+    out = main(
+        [
+            "history",
+            "bportugal.pt",
+            "--match-type",
+            "domain",
+            "--to-date",
+            "2001",
+            "--limit",
+            "3",
+            "--cdx-filter",
+            "status:200",
+            "--collapse-time",
+            "8",
+        ]
+    )
+    assert _read(out)["timestamp"].tolist() == [
+        "19980131101014",
+        "19981207011824",
+        "19981212023339",
+    ]
+    url = sent_url(0)
+    assert "matchType=domain" in url
+    assert "filter=status%3A200" in url
+    assert "collapseTime=8" in url
+    out_path = tmp_path / "h.parquet"
+    assert main(["history", "bportugal.pt", "--out", str(out_path)]).startswith(
+        "Wrote 3 rows"
+    )
+
+
+@responses.activate
+def test_images():
+    """``arquivo images`` prints image results; ``--unsafe`` turns safe search off."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    out = main(
+        [
+            "images",
+            "lisboa",
+            "--max-items",
+            "2",
+            "--unsafe",
+            "--size",
+            "lg",
+            "--image-type",
+            "jpeg",
+        ]
+    )
+    assert len(_read(out)) == 2
+    sent = sent_params(0)
+    assert (sent["safeSearch"], sent["size"], sent["type"]) == ("off", "lg", "jpeg")
+
+
+@responses.activate
+def test_metadata():
+    """``arquivo metadata`` prints one row; the timestamp stays text."""
+    add_json(
+        "/textsearch",
+        "metadata_bportugal",
+        params={"metadata": f"{BP_URL}/{BP_STAMP}"},
+    )
+    out = main(["metadata", BP_URL, BP_STAMP])
+    assert _read(out)["fileName"].iloc[0].endswith(".arc.gz")
+
+
+@responses.activate
+def test_text_prints_and_writes():
+    """``arquivo text`` prints the text, or writes it with ``--out``."""
+    add_body(
+        "/textextracted",
+        raw("textextracted_bportugal.txt"),
+        content_type="text/plain;charset=UTF-8",
+    )
+    assert main(["text", BP_URL, BP_STAMP]).startswith("Página de exemplo")
+    message = main(["text", BP_URL, BP_STAMP, "--out", "bp.txt"])
+    assert message.startswith("Wrote ")
+    assert (
+        (Path("outputs") / "bp.txt").read_text("utf-8").startswith("Página de exemplo")
+    )
+
+
+@responses.activate
+def test_page_prints_and_saves():
+    """``arquivo page`` prints the decoded page, or saves its bytes."""
+    add_body(
+        f"/noFrame/replay/{BP_STAMP}id_/{BP_URL}",
+        raw("replay_bportugal_id.html"),
+        content_type="text/html",
+    )
+    assert "Página de exemplo" in main(["page", BP_URL, BP_STAMP])
+    message = main(["page", BP_URL, BP_STAMP, "--out", "page.html"])
+    assert message == (
+        f"Wrote {len(raw('replay_bportugal_id.html'))} bytes of {BP_URL} captured {BP_STAMP} to {Path('outputs') / 'page.html'}"
+    )
+    assert (Path("outputs") / "page.html").read_bytes() == raw(
+        "replay_bportugal_id.html"
+    )
+
+
+@responses.activate
+def test_page_replay_flag():
+    """``--replay`` asks for the rewritten replay."""
+    add_body(
+        f"/noFrame/replay/{BP_STAMP}/{BP_URL}", "<html/>", content_type="text/html"
+    )
+    assert main(["page", BP_URL, BP_STAMP, "--replay"]) == "<html/>"
+
+
+@responses.activate
+def test_not_found_exits_1(capsys):
+    """An expected error prints one line and exits 1."""
+    add_json("/textextracted", "error_404", status=404)
+    with pytest.raises(SystemExit) as info:
+        main(["text", BP_URL, BP_STAMP])
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: Arquivo.pt request to")
+    assert "Resource ID doesn't exist" in err
+
+
+def test_bad_number_exits_1(capsys):
+    """A non-numeric ``--max-items`` is an expected error."""
+    with pytest.raises(SystemExit):
+        main(["search", "x", "--max-items", "many"])
+    assert "--max-items must be a whole number" in capsys.readouterr().err
+
+
+def test_bad_rate_exits_1(capsys):
+    """A rate above the published limit is refused."""
+    with pytest.raises(SystemExit):
+        main(["--requests-per-second", "10", "search", "x"])
+    assert "exceeds the provider's limit" in capsys.readouterr().err
+
+
+@responses.activate
+def test_log_options(tmp_path):
+    """``--log-level`` and ``--log-file`` configure the package logger."""
+    add_json("/textsearch", "textsearch_bportugal")
+    log_file = tmp_path / "arquivo.log"
+    main(["--log-level", "info", "--log-file", str(log_file), "search", "banco"])
+    logging.getLogger("arquivo").handlers[-1].flush()
+    text = log_file.read_text("utf-8")
+    assert "GET /textsearch" in text
+    assert "Full-text search 'banco'" in text
+
+
+@responses.activate
+def test_console_script_returns_none(monkeypatch, capsys):
+    """``cli()`` prints the output and returns None, so the exit status is 0."""
+    add_json("/textsearch", "textsearch_bportugal")
+    monkeypatch.setattr("sys.argv", ["arquivo", "search", "banco"])
+    assert cli() is None
+    assert "tstamp" in capsys.readouterr().out
+    assert sent_url(0).startswith(BASE)
+
+
+def test_pipes_are_utf8(monkeypatch, tmp_path):
+    """Piped (non-console) output is switched to UTF-8."""
+    with (tmp_path / "out.txt").open("w", encoding="cp1252") as piped:
+        monkeypatch.setattr("sys.__stdout__", piped)
+        monkeypatch.setattr("sys.__stderr__", None)
+        _utf8_pipes()
+        assert piped.encoding == "utf-8"

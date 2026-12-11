@@ -1,0 +1,1280 @@
+"""HTTP client for the public APIs of Arquivo.pt, the Portuguese web archive.
+
+The public entry point is :class:`ArquivoClient`. It wraps five services under
+``https://arquivo.pt``:
+
+* ``/textsearch``: full-text search, and the ``metadata`` lookup of one
+  capture;
+* ``/imagesearch``: image search;
+* ``/wayback/cdx``: the CDX index, every capture of a URL (or of a prefix,
+  host or domain);
+* ``/noFrame/replay``: the archived page itself;
+* ``/textextracted``: the text extracted from an archived page.
+
+Search, metadata and history results are :class:`pandas.DataFrame` objects
+(or polars, with ``as_polars=True``) that keep every raw field and add parsed
+UTC datetimes.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING, Any, Literal, overload
+from urllib.parse import urlencode, urlsplit
+
+import pandas as pd
+import requests
+from wrapkit.frames import as_polars as _to_polars
+from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.io import write_frame
+from wrapkit.log import package_logger
+
+from arquivo._version import __version__
+from arquivo.exceptions import (
+    ArquivoHTTPError,
+    ArquivoNotFoundError,
+    ArquivoRateLimitError,
+    ArquivoResponseError,
+)
+from arquivo.models import ArchivedPage, api_timestamp
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+    from typing import Self, Unpack
+
+    import polars as pl
+    from wrapkit.io import FrameFormat
+
+    from arquivo.models import (
+        DateLike,
+        HistoryFilters,
+        ImageFilters,
+        Names,
+        SearchFilters,
+    )
+
+DEFAULT_BASE_URL = "https://arquivo.pt"
+
+#: Seconds to connect, then to wait for the answer. Full-text searches can
+#: take half a minute or more, so the read timeout is generous.
+DEFAULT_TIMEOUT: tuple[float, float] = (10.0, 120.0)
+
+# Arquivo.pt's published limits, per IP address (read 2026-12-11 at
+# https://github.com/arquivo/pwa-technologies/wiki/APIs): 250 requests per
+# 60 s for the full-text search and the CDX server, 400 for the image search
+# and Memento, 4000 for replay. "IP addresses that exceed these limits will be
+# permanently blocked from using Arquivo.pt." Every service shares one host,
+# so the strictest limit is the ceiling for all of them.
+RATE_LIMIT = RateLimit(
+    per_minute=250,
+    source=(
+        "Arquivo.pt API usage limits: 250 requests/60 s per IP for textsearch "
+        "and CDX (https://github.com/arquivo/pwa-technologies/wiki/APIs, "
+        "read 2026-12-11)"
+    ),
+)
+
+#: The client's default rate, well under :data:`RATE_LIMIT` because going over
+#: it gets an IP address permanently blocked. Faster rates, up to the limit,
+#: are allowed.
+DEFAULT_REQUESTS_PER_SECOND = 1.0
+
+# Retries for transient failures (5xx, dropped connections, timeouts). HTTP
+# 429 is not retried: Arquivo.pt asks clients to slow down, so it is raised as
+# ArquivoRateLimitError at once.
+RETRY_POLICY = RetryPolicy(
+    max_retries=3,
+    statuses=frozenset({500, 502, 503, 504}),
+    retry_after_statuses=frozenset({503}),
+)
+
+#: Most results per full-text search page (``maxItems``).
+TEXT_SEARCH_MAX_ITEMS = 500
+#: Most results per image search page (``maxItems``).
+IMAGE_SEARCH_MAX_ITEMS = 200
+#: Most captures one CDX request returns (``limit``).
+CDX_MAX_LIMIT = 100_000
+#: Hard cap on the results gathered across pages by ``all_pages=True``.
+MAX_RESULTS_CAP = 10_000
+#: The default of ``max_results``.
+DEFAULT_MAX_RESULTS = 1_000
+
+#: Full-text search and metadata fields, in the order the service sends them.
+SEARCH_COLUMNS = (
+    "title",
+    "originalURL",
+    "linkToArchive",
+    "tstamp",
+    "contentLength",
+    "digest",
+    "mimeType",
+    "linkToScreenshot",
+    "linkToNoFrame",
+    "linkToExtractedText",
+    "linkToMetadata",
+    "linkToOriginalFile",
+    "snippet",
+    "fileName",
+    "collection",
+    "offset",
+    "statusCode",
+    "language",
+    "languageConfidence",
+)
+
+#: CDX fields, in the order the service sends them.
+CDX_COLUMNS = (
+    "urlkey",
+    "timestamp",
+    "url",
+    "mime",
+    "status",
+    "digest",
+    "length",
+    "offset",
+    "filename",
+    "collection",
+    "source",
+    "source-coll",
+)
+
+#: Image search fields (the defaults, then the hidden ones).
+IMAGE_COLUMNS = (
+    "imgSrc",
+    "imgWidth",
+    "imgHeight",
+    "imgTitle",
+    "imgAlt",
+    "imgCaption",
+    "imgTstamp",
+    "imgMimeType",
+    "imgLinkToArchive",
+    "imgDigest",
+    "pageURL",
+    "pageTstamp",
+    "pageTitle",
+    "pageLinkToArchive",
+    "collection",
+    "pageHost",
+    "pageImages",
+    "safe",
+    "matchingImages",
+    "matchingPages",
+)
+
+# Fields held as whole numbers; the service sends some as text (CDX).
+_INTEGER_FIELDS = frozenset(
+    {
+        "contentLength",
+        "statusCode",
+        "offset",
+        "status",
+        "length",
+        "imgWidth",
+        "imgHeight",
+        "pageImages",
+        "matchingImages",
+        "matchingPages",
+    }
+)
+
+# The image search sends titles, alt texts, captions and collections as lists;
+# they are joined with this separator so the frame writes to CSV and Excel.
+LIST_SEPARATOR = " | "
+
+# The package logger. As a library it only emits records; its NullHandler keeps
+# them silent until an application (or the CLI, see ``arquivo.__main__``)
+# attaches a handler. The service is public and keyless: nothing to redact.
+_log = package_logger("arquivo")
+
+# The capture timestamp and archived URL in a final replay URL.
+_REPLAY_PATH = re.compile(r"/noFrame/replay/(\d{4,14})(?:[a-z]{2}_)?/(.+)$")
+
+# The longest slice of an HTML error page kept in an error message.
+_DETAIL_CHARS = 200
+
+
+class ArquivoClient:
+    """A thin, typed wrapper over the public APIs of Arquivo.pt.
+
+    Example:
+        >>> client = ArquivoClient()
+        >>> hits = client.search("banco de portugal", to_date=2005, max_items=5)
+        >>> hits[["datetime", "title", "originalURL"]].head()  # doctest: +SKIP
+
+    Use it as a context manager to close the HTTP session::
+
+        with ArquivoClient() as client:
+            history = client.history("bportugal.pt", to_date=2001)
+            page = client.page("bportugal.pt", "20000511203001")
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
+        timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
+        session: requests.Session | None = None,
+        requests_per_second: float | None = DEFAULT_REQUESTS_PER_SECOND,
+    ) -> None:
+        """Configure the client.
+
+        Args:
+            base_url: Root URL of Arquivo.pt.
+            timeout: Seconds to wait: one number for both connecting and
+                reading, or a ``(connect, read)`` pair. The default allows
+                two minutes for slow full-text searches.
+            session: An existing :class:`requests.Session` to reuse. When
+                omitted, the client creates and owns one.
+            requests_per_second: Request rate; one per second by default.
+                ``None`` or ``0`` means as fast as :data:`RATE_LIMIT` allows
+                (250 per minute); a faster rate is an error. Every client of
+                the same host in the process shares one budget.
+
+        Raises:
+            RateLimitError: If ``requests_per_second`` is faster than
+                :data:`RATE_LIMIT` (``wrapkit.http.RateLimitError``).
+        """  # ruff: ignore[extraneous-docstring-exception] - RateLimitError propagates from wrapkit Throttle
+        # Strip a trailing slash so path joins never produce a double slash.
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        # Reuse the caller's session when given; otherwise create one we own
+        # and are responsible for closing.
+        self._session = session or requests.Session()
+        self._owns_session = session is None
+        self._headers = {
+            "User-Agent": user_agent(
+                "arquivo-client",
+                __version__,
+                "https://github.com/hmorao95/arquivo-client",
+            )
+        }
+        # One throttle per host, shared by every client in the process, gates
+        # every request, retries included. There is no cache: every call asks
+        # the service.
+        self._throttle = Throttle(
+            requests_per_second,
+            _log,
+            limit=RATE_LIMIT,
+            key=urlsplit(self.base_url).netloc or self.base_url,
+        )
+
+    def __enter__(self) -> Self:
+        """Return ``self`` for use in a ``with`` block."""
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        """Close the session on context-manager exit."""
+        self.close()
+
+    def close(self) -> None:
+        """Close the underlying HTTP session if this client created it."""
+        if self._owns_session:
+            self._session.close()
+
+    # -- low-level ---------------------------------------------------------
+
+    def _request(
+        self, path: str, params: list[tuple[str, str]] | None, label: str
+    ) -> requests.Response:
+        """Send one GET request through the throttle and retries.
+
+        Args:
+            path: The path under :attr:`base_url`, starting with ``/``.
+            params: Query parameters, in order (repeats allowed).
+            label: A short name of the request for the log.
+
+        Returns:
+            The successful response.
+
+        Raises:
+            ArquivoRateLimitError: On HTTP 429.
+            ArquivoNotFoundError: On HTTP 404.
+            ArquivoHTTPError: On any other non-success status.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_for_error
+        url = f"{self.base_url}{path}"
+        _log.debug("GET %s %s", path, urlencode(params or []))
+        response = get_with_retries(
+            self._session,
+            url,
+            policy=RETRY_POLICY,
+            throttle=self._throttle,
+            logger=_log,
+            label=label,
+            params=params,
+            timeout=self.timeout,
+            headers=self._headers,
+        )
+        if not response.ok:
+            _raise_for_error(response)
+        return response
+
+    def _get_json(self, path: str, params: list[tuple[str, str]], label: str) -> Any:
+        """Send a GET request and decode its JSON object.
+
+        Args:
+            path: The path under :attr:`base_url`.
+            params: Query parameters, in order.
+            label: A short name of the request for the log.
+
+        Returns:
+            The decoded JSON object.
+
+        Raises:
+            ArquivoResponseError: If the body is not a JSON object.
+        """
+        response = self._request(path, params, label)
+        response.encoding = "utf-8"
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            msg = f"Arquivo.pt answered {response.url} with a body that is not JSON."
+            raise ArquivoResponseError(msg) from exc
+        if not isinstance(payload, dict):
+            msg = f"Arquivo.pt answered {response.url} with JSON that is not an object."
+            raise ArquivoResponseError(msg)
+        return payload
+
+    # -- full-text search --------------------------------------------------
+
+    def search_page(
+        self,
+        query: str,
+        *,
+        max_items: int = 50,
+        offset: int = 0,
+        **filters: Unpack[SearchFilters],
+    ) -> dict[str, Any]:
+        """Run one full-text search request and return the decoded answer.
+
+        Args:
+            query: The search terms. ``"exact phrase"`` and ``-excluded``
+                terms work; a URL does not (use :meth:`history`).
+            max_items: Results asked for (``maxItems``, 1 to 500). The
+                service may return a few more.
+            offset: Results to skip (``offset``).
+            **filters: Dates, sites, types and other filters; see
+                :class:`~arquivo.models.SearchFilters`.
+
+        Returns:
+            The answer: ``estimated_nr_results``, ``next_page``,
+            ``request_parameters``, ``response_items`` and so on.
+
+        Raises:
+            ValueError: If an argument is out of range.
+        """
+        if not str(query).strip():
+            msg = "query must not be empty."
+            raise ValueError(msg)
+        params = [("q", str(query))]
+        params += _paging(max_items, offset, TEXT_SEARCH_MAX_ITEMS)
+        params += _search_params(filters)
+        payload = self._get_json("/textsearch", params, "textsearch")
+        _log.info(
+            "Full-text search %r: %d results of about %s",
+            query,
+            len(payload.get("response_items") or []),
+            payload.get("estimated_nr_results"),
+        )
+        return dict(payload)
+
+    def iter_search(
+        self,
+        query: str,
+        *,
+        page_size: int = 50,
+        max_results: int = DEFAULT_MAX_RESULTS,
+        offset: int = 0,
+        **filters: Unpack[SearchFilters],
+    ) -> Iterator[dict[str, Any]]:
+        """Iterate over full-text search results, page after page.
+
+        Pages are fetched lazily, one request each. A result already seen
+        (the service's pages can overlap) is skipped.
+
+        Args:
+            query: The search terms (see :meth:`search_page`).
+            page_size: Results per request (1 to 500).
+            max_results: Stop after this many results (at most
+                :data:`MAX_RESULTS_CAP`).
+            offset: Results to skip before the first page.
+            **filters: See :class:`~arquivo.models.SearchFilters`.
+
+        Yields:
+            One decoded result item at a time.
+        """
+        _check_cap(max_results)
+
+        def fetch(size: int, start: int) -> tuple[list[dict[str, Any]], bool]:
+            payload = self.search_page(query, max_items=size, offset=start, **filters)
+            return _items(payload, "response_items"), bool(payload.get("next_page"))
+
+        yield from _paginate(
+            fetch, page_size, max_results, offset, lambda i: i.get("linkToArchive")
+        )
+
+    @overload
+    def search(
+        self,
+        query: str,
+        *,
+        max_items: int = ...,
+        offset: int = ...,
+        all_pages: bool = ...,
+        max_results: int = ...,
+        as_polars: Literal[False] = ...,
+        **filters: Unpack[SearchFilters],
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def search(
+        self,
+        query: str,
+        *,
+        max_items: int = ...,
+        offset: int = ...,
+        all_pages: bool = ...,
+        max_results: int = ...,
+        as_polars: Literal[True],
+        **filters: Unpack[SearchFilters],
+    ) -> pl.DataFrame: ...
+
+    def search(
+        self,
+        query: str,
+        *,
+        max_items: int = 50,
+        offset: int = 0,
+        all_pages: bool = False,
+        max_results: int = DEFAULT_MAX_RESULTS,
+        as_polars: bool = False,
+        **filters: Unpack[SearchFilters],
+    ) -> pd.DataFrame | pl.DataFrame:
+        """Search the full text of the archive.
+
+        Args:
+            query: The search terms. ``"exact phrase"`` and ``-excluded``
+                terms work.
+            max_items: Results per request (``maxItems``, 1 to 500).
+            offset: Results to skip.
+            all_pages: Follow the pages until ``max_results`` results or the
+                last page, with ``max_items`` results per request.
+            max_results: The cap for ``all_pages`` (at most
+                :data:`MAX_RESULTS_CAP`).
+            as_polars: Return a :class:`polars.DataFrame` (needs the
+                ``polars`` extra).
+            **filters: ``from_date``, ``to_date``, ``site``, ``doc_type``,
+                ``collection``, ``title``, ``language``, dedup options and
+                ``fields``; see :class:`~arquivo.models.SearchFilters`.
+
+        Returns:
+            One row per result: ``datetime`` (the capture time, UTC, parsed
+            from ``tstamp``) and then the service's fields as sent
+            (``title``, ``originalURL``, ``linkToArchive``, ``tstamp``,
+            ``digest``, ``mimeType``, the ``linkTo...`` links, ``snippet``
+            with its ``<em>`` highlights, ``collection``).
+        """
+        if all_pages:
+            items = list(
+                self.iter_search(
+                    query,
+                    page_size=max_items,
+                    max_results=max_results,
+                    offset=offset,
+                    **filters,
+                )
+            )
+        else:
+            payload = self.search_page(
+                query, max_items=max_items, offset=offset, **filters
+            )
+            items = _items(payload, "response_items")
+        frame = _search_frame(items)
+        return _to_polars(frame, "arquivo-client") if as_polars else frame
+
+    # -- metadata ------------------------------------------------------------
+
+    def metadata_raw(self, url: str, timestamp: DateLike) -> dict[str, Any]:
+        """Look up the metadata of one capture and return the decoded item.
+
+        Args:
+            url: The archived URL.
+            timestamp: The capture's exact 14-digit timestamp.
+
+        Returns:
+            The item: the search fields plus ``contentLength``,
+            ``statusCode``, ``fileName`` and ``offset``.
+
+        Raises:
+            ArquivoNotFoundError: If there is no capture of ``url`` at exactly
+                ``timestamp`` (the service answers with no items).
+        """
+        stamp = api_timestamp(timestamp)
+        payload = self._get_json(
+            "/textsearch", [("metadata", f"{url}/{stamp}")], "metadata"
+        )
+        items = _items(payload, "response_items")
+        if not items:
+            msg = (
+                f"no capture of {url} at {stamp} (metadata needs the exact "
+                "14-digit timestamp; see history())"
+            )
+            raise ArquivoNotFoundError(404, f"{self.base_url}/textsearch", msg)
+        return items[0]
+
+    @overload
+    def metadata(
+        self, url: str, timestamp: DateLike, *, as_polars: Literal[False] = ...
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def metadata(
+        self, url: str, timestamp: DateLike, *, as_polars: Literal[True]
+    ) -> pl.DataFrame: ...
+
+    def metadata(
+        self, url: str, timestamp: DateLike, *, as_polars: bool = False
+    ) -> pd.DataFrame | pl.DataFrame:
+        """Look up the metadata of one capture as a one-row frame.
+
+        Args:
+            url: The archived URL.
+            timestamp: The capture's exact 14-digit timestamp.
+            as_polars: Return a :class:`polars.DataFrame`.
+
+        Returns:
+            The columns of :meth:`search` plus ``contentLength``,
+            ``statusCode``, ``fileName`` (the ARC/WARC file) and ``offset``.
+        """
+        frame = _search_frame([self.metadata_raw(url, timestamp)])
+        return _to_polars(frame, "arquivo-client") if as_polars else frame
+
+    # -- CDX history -------------------------------------------------------
+
+    def history_raw(
+        self,
+        url: str,
+        *,
+        limit: int = DEFAULT_MAX_RESULTS,
+        **options: Unpack[HistoryFilters],
+    ) -> list[dict[str, Any]]:
+        """Fetch the CDX records of a URL and return them decoded.
+
+        Args:
+            url: The URL (or prefix, host or domain with ``match_type``).
+            limit: Most captures returned (1 to 100,000).
+            **options: See :class:`~arquivo.models.HistoryFilters`.
+
+        Returns:
+            One dict per capture, oldest first unless ``sort`` says
+            otherwise; an empty list when there is none.
+
+        Raises:
+            ValueError: If ``limit`` is out of range.
+            ArquivoResponseError: If a line is not a JSON object.
+        """
+        if not 1 <= limit <= CDX_MAX_LIMIT:
+            msg = f"limit must be between 1 and {CDX_MAX_LIMIT}, got {limit!r}."
+            raise ValueError(msg)
+        params = [("url", str(url)), ("output", "json"), ("limit", str(limit))]
+        params += _history_params(options)
+        response = self._request("/wayback/cdx", params, "cdx")
+        response.encoding = "utf-8"
+        records: list[dict[str, Any]] = []
+        for line in response.text.splitlines():
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError as exc:
+                msg = f"Arquivo.pt CDX answered a line that is not JSON: {line[:80]!r}"
+                raise ArquivoResponseError(msg) from exc
+            if not isinstance(record, dict):
+                msg = f"Arquivo.pt CDX answered a line that is not an object: {line[:80]!r}"
+                raise ArquivoResponseError(msg)
+            records.append(record)
+        _log.info("CDX %s: %d captures", url, len(records))
+        return records
+
+    @overload
+    def history(
+        self,
+        url: str,
+        *,
+        limit: int = ...,
+        as_polars: Literal[False] = ...,
+        **options: Unpack[HistoryFilters],
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def history(
+        self,
+        url: str,
+        *,
+        limit: int = ...,
+        as_polars: Literal[True],
+        **options: Unpack[HistoryFilters],
+    ) -> pl.DataFrame: ...
+
+    def history(
+        self,
+        url: str,
+        *,
+        limit: int = DEFAULT_MAX_RESULTS,
+        as_polars: bool = False,
+        **options: Unpack[HistoryFilters],
+    ) -> pd.DataFrame | pl.DataFrame:
+        """List the captures of a URL from the CDX index.
+
+        Args:
+            url: The URL, such as ``"bportugal.pt"`` or
+                ``"https://www.bportugal.pt/page"``; with
+                ``match_type="prefix"``, ``"host"`` or ``"domain"``, a prefix,
+                host or domain.
+            limit: Most captures returned (1 to 100,000; 1,000 by default).
+            as_polars: Return a :class:`polars.DataFrame`.
+            **options: ``match_type``, ``from_date``, ``to_date``,
+                ``filters``, ``collapse_time``, ``sort`` and ``closest``;
+                see :class:`~arquivo.models.HistoryFilters`.
+
+        Returns:
+            One row per capture: ``datetime`` (UTC, parsed from
+            ``timestamp``), then ``urlkey``, ``timestamp`` (the 14-digit text
+            the replay and metadata calls take), ``url``, ``mime``,
+            ``status``, ``length`` and ``offset`` (nullable integers),
+            ``digest``, ``filename``, ``collection``, ``source`` and
+            ``source-coll``.
+        """
+        frame = _frame(
+            self.history_raw(url, limit=limit, **options),
+            CDX_COLUMNS,
+            {"datetime": "timestamp"},
+        )
+        return _to_polars(frame, "arquivo-client") if as_polars else frame
+
+    # -- image search --------------------------------------------------------
+
+    def images_page(
+        self,
+        query: str,
+        *,
+        max_items: int = 50,
+        offset: int = 0,
+        **filters: Unpack[ImageFilters],
+    ) -> dict[str, Any]:
+        """Run one image search request and return the decoded answer.
+
+        Args:
+            query: The search terms.
+            max_items: Results asked for (``maxItems``, 1 to 200).
+            offset: Results to skip.
+            **filters: See :class:`~arquivo.models.ImageFilters`.
+
+        Returns:
+            The answer: ``totalItems``, ``numberOfResponseItems``,
+            ``nextPage``, ``responseItems`` and so on.
+
+        Raises:
+            ValueError: If an argument is out of range.
+        """
+        if not str(query).strip():
+            msg = "query must not be empty."
+            raise ValueError(msg)
+        params = [("q", str(query))]
+        params += _paging(max_items, offset, IMAGE_SEARCH_MAX_ITEMS)
+        params += _image_params(filters)
+        payload = self._get_json("/imagesearch", params, "imagesearch")
+        _log.info(
+            "Image search %r: %d results of %s",
+            query,
+            len(payload.get("responseItems") or []),
+            payload.get("totalItems"),
+        )
+        return dict(payload)
+
+    def iter_images(
+        self,
+        query: str,
+        *,
+        page_size: int = 50,
+        max_results: int = DEFAULT_MAX_RESULTS,
+        offset: int = 0,
+        **filters: Unpack[ImageFilters],
+    ) -> Iterator[dict[str, Any]]:
+        """Iterate over image search results, page after page.
+
+        Args:
+            query: The search terms.
+            page_size: Results per request (1 to 200).
+            max_results: Stop after this many results (at most
+                :data:`MAX_RESULTS_CAP`).
+            offset: Results to skip before the first page.
+            **filters: See :class:`~arquivo.models.ImageFilters`.
+
+        Yields:
+            One decoded result item at a time.
+        """
+        _check_cap(max_results)
+
+        def fetch(size: int, start: int) -> tuple[list[dict[str, Any]], bool]:
+            payload = self.images_page(query, max_items=size, offset=start, **filters)
+            return _items(payload, "responseItems"), bool(payload.get("nextPage"))
+
+        def key(item: dict[str, Any]) -> object:
+            return (item.get("imgLinkToArchive"), item.get("pageLinkToArchive"))
+
+        yield from _paginate(fetch, page_size, max_results, offset, key)
+
+    @overload
+    def images(
+        self,
+        query: str,
+        *,
+        max_items: int = ...,
+        offset: int = ...,
+        all_pages: bool = ...,
+        max_results: int = ...,
+        as_polars: Literal[False] = ...,
+        **filters: Unpack[ImageFilters],
+    ) -> pd.DataFrame: ...
+
+    @overload
+    def images(
+        self,
+        query: str,
+        *,
+        max_items: int = ...,
+        offset: int = ...,
+        all_pages: bool = ...,
+        max_results: int = ...,
+        as_polars: Literal[True],
+        **filters: Unpack[ImageFilters],
+    ) -> pl.DataFrame: ...
+
+    def images(
+        self,
+        query: str,
+        *,
+        max_items: int = 50,
+        offset: int = 0,
+        all_pages: bool = False,
+        max_results: int = DEFAULT_MAX_RESULTS,
+        as_polars: bool = False,
+        **filters: Unpack[ImageFilters],
+    ) -> pd.DataFrame | pl.DataFrame:
+        """Search the archived images.
+
+        Args:
+            query: The search terms.
+            max_items: Results per request (``maxItems``, 1 to 200).
+            offset: Results to skip.
+            all_pages: Follow the pages until ``max_results`` results or the
+                last page.
+            max_results: The cap for ``all_pages`` (at most
+                :data:`MAX_RESULTS_CAP`).
+            as_polars: Return a :class:`polars.DataFrame`.
+            **filters: ``from_date``, ``to_date``, ``site``, ``image_type``,
+                ``size``, ``collection`` and ``safe_search``; see
+                :class:`~arquivo.models.ImageFilters`.
+
+        Returns:
+            One row per image: ``img_datetime`` and ``page_datetime`` (UTC,
+            parsed from ``imgTstamp`` and ``pageTstamp``), then the service's
+            fields (``imgSrc``, ``imgWidth``, ``imgHeight``, ``imgTitle``,
+            ``imgAlt``, ``imgCaption``, ``imgMimeType``, ``imgLinkToArchive``,
+            ``imgDigest``, ``pageURL``, ``pageTitle``, ``pageLinkToArchive``,
+            ``collection``, ...). List fields are joined with ``" | "``.
+        """
+        if all_pages:
+            items = list(
+                self.iter_images(
+                    query,
+                    page_size=max_items,
+                    max_results=max_results,
+                    offset=offset,
+                    **filters,
+                )
+            )
+        else:
+            payload = self.images_page(
+                query, max_items=max_items, offset=offset, **filters
+            )
+            items = _items(payload, "responseItems")
+        frame = _frame(
+            [_join_lists(item) for item in items],
+            IMAGE_COLUMNS,
+            {"img_datetime": "imgTstamp", "page_datetime": "pageTstamp"},
+        )
+        return _to_polars(frame, "arquivo-client") if as_polars else frame
+
+    # -- archived pages and text -------------------------------------------
+
+    def page(
+        self, url: str, timestamp: DateLike, *, original: bool = True
+    ) -> ArchivedPage:
+        """Fetch an archived capture of a URL.
+
+        The replay service redirects to the capture closest to ``timestamp``,
+        so a partial timestamp (``2000``) works; the capture served is in
+        :attr:`ArchivedPage.timestamp`.
+
+        Args:
+            url: The archived URL.
+            timestamp: The capture's timestamp, or a prefix of it.
+            original: ``True`` (default) for the bytes as archived
+                (``{timestamp}id_``); ``False`` for the replay, with links
+                rewritten to point into the archive.
+
+        Returns:
+            The capture: its bytes, headers, timestamp and URLs.
+        """
+        stamp = api_timestamp(timestamp)
+        modifier = "id_" if original else ""
+        response = self._request(
+            f"/noFrame/replay/{stamp}{modifier}/{url}", None, "replay"
+        )
+        served, archived = stamp, url
+        if match := _REPLAY_PATH.search(urlsplit(response.url).path):
+            served, archived = match.group(1), match.group(2)
+        _log.info(
+            "Fetched %s at %s (%d bytes)", archived, served, len(response.content)
+        )
+        return ArchivedPage(
+            url=url,
+            requested_timestamp=stamp,
+            timestamp=served,
+            archive_url=response.url,
+            original_url=archived,
+            content=response.content,
+            content_type=response.headers.get("Content-Type"),
+            memento_datetime=ArchivedPage.parse_memento_datetime(
+                response.headers.get("Memento-Datetime")
+            ),
+        )
+
+    def extracted_text(self, url: str, timestamp: DateLike) -> str:
+        """Fetch the text Arquivo.pt extracted from a capture.
+
+        Args:
+            url: The archived URL.
+            timestamp: The capture's exact 14-digit timestamp.
+
+        Returns:
+            The plain text.
+
+        Raises:
+            ArquivoNotFoundError: If there is no such capture or no text was
+                extracted from it.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _request
+        stamp = api_timestamp(timestamp)
+        response = self._request(
+            "/textextracted", [("m", f"{url}/{stamp}")], "textextracted"
+        )
+        response.encoding = "utf-8"
+        _log.info(
+            "Extracted text of %s at %s: %d characters", url, stamp, len(response.text)
+        )
+        return response.text
+
+    # -- writers -----------------------------------------------------------
+
+    @staticmethod
+    def write(
+        frame: pd.DataFrame | pl.DataFrame,
+        path: str | Path,
+        fmt: FrameFormat | None = None,
+    ) -> Path:
+        """Write a result frame to a file, by extension or ``fmt``.
+
+        Args:
+            frame: A frame this client returned (pandas or polars).
+            path: The destination; ``.csv``, ``.xlsx``, ``.parquet`` or
+                ``.json`` choose the format. Its folder must exist.
+            fmt: ``"csv"``, ``"excel"``, ``"parquet"`` or ``"json"`` to
+                override the extension.
+
+        Returns:
+            The path written.
+        """
+        data = frame if isinstance(frame, pd.DataFrame) else frame.to_pandas()
+        written = write_frame(data, path, fmt)
+        _log.info("Wrote %d rows to %s", len(data), written)
+        return written
+
+    @classmethod
+    def to_csv(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
+        """Write a result frame to a CSV file.
+
+        Args:
+            frame: A frame this client returned.
+            path: The destination.
+
+        Returns:
+            The path written.
+        """
+        return cls.write(frame, path, "csv")
+
+    @classmethod
+    def to_excel(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
+        """Write a result frame to an Excel workbook (sheet ``data``).
+
+        Time zones are dropped (Excel has none); the times stay UTC.
+
+        Args:
+            frame: A frame this client returned.
+            path: The destination ``.xlsx``.
+
+        Returns:
+            The path written.
+        """
+        return cls.write(frame, path, "excel")
+
+    @classmethod
+    def to_parquet(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
+        """Write a result frame to a Parquet file.
+
+        Args:
+            frame: A frame this client returned.
+            path: The destination ``.parquet``.
+
+        Returns:
+            The path written.
+        """
+        return cls.write(frame, path, "parquet")
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+
+def _raise_for_error(response: requests.Response) -> None:
+    """Turn a non-success answer into the package's exception.
+
+    The search and text services answer errors with a JSON body
+    (``message``, ``httpStatus``, ``timestamp``); replay and CDX may answer
+    with an HTML page.
+
+    Args:
+        response: The failed response.
+
+    Raises:
+        ArquivoRateLimitError: On HTTP 429.
+        ArquivoNotFoundError: On HTTP 404.
+        ArquivoHTTPError: Otherwise.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict) and body.get("message"):
+        detail = str(body["message"])
+    else:
+        # An HTML error page: keep a short slice, the rest is noise.
+        detail = " ".join(re.sub(r"<[^>]+>", " ", response.text).split())[
+            :_DETAIL_CHARS
+        ]
+    status = response.status_code
+    if status == requests.codes.too_many_requests:
+        detail = (
+            "too many requests; slow down (Arquivo.pt permanently blocks IP "
+            "addresses that exceed its limits)"
+        )
+        raise ArquivoRateLimitError(status, response.url, detail)
+    if status == requests.codes.not_found:
+        raise ArquivoNotFoundError(status, response.url, detail)
+    raise ArquivoHTTPError(status, response.url, detail)
+
+
+def _names(value: Names) -> str:
+    """Join one name or several into the comma-separated list the API takes.
+
+    Args:
+        value: A name, a comma-separated string, or a sequence of names.
+
+    Returns:
+        The comma-separated text.
+    """
+    if isinstance(value, str):
+        return value
+    return ",".join(str(v) for v in value)
+
+
+def _paging(max_items: int, offset: int, most: int) -> list[tuple[str, str]]:
+    """Validate and build the ``maxItems`` and ``offset`` parameters.
+
+    Args:
+        max_items: Results per page.
+        offset: Results to skip.
+        most: The service's ``maxItems`` ceiling.
+
+    Returns:
+        The two parameters.
+
+    Raises:
+        ValueError: If either is out of range.
+    """
+    if isinstance(max_items, bool) or not 1 <= max_items <= most:
+        msg = f"max_items must be between 1 and {most}, got {max_items!r}."
+        raise ValueError(msg)
+    if isinstance(offset, bool) or offset < 0:
+        msg = f"offset must be zero or more, got {offset!r}."
+        raise ValueError(msg)
+    return [("maxItems", str(max_items)), ("offset", str(offset))]
+
+
+def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
+    """Build the full-text search filter parameters.
+
+    Args:
+        filters: The filters given.
+
+    Returns:
+        The query parameters, in a fixed order.
+    """
+    # A plain dict: the loops below look keys up by name.
+    given: dict[str, Any] = dict(filters)
+    params: list[tuple[str, str]] = []
+    if "from_date" in given:
+        params.append(("from", api_timestamp(given["from_date"])))
+    if "to_date" in given:
+        params.append(("to", api_timestamp(given["to_date"])))
+    for key, name in (
+        ("site", "siteSearch"),
+        ("doc_type", "type"),
+        ("collection", "collection"),
+        ("fields", "fields"),
+    ):
+        if key in given:
+            params.append((name, _names(given[key])))
+    for key, name in (
+        ("title", "titleSearch"),
+        ("language", "language"),
+        ("min_language_confidence", "minLanguageConfidence"),
+        ("dedup_value", "dedupValue"),
+        ("dedup_field", "dedupField"),
+        ("snippet_max_length", "snippetMaxLength"),
+    ):
+        if key in given:
+            params.append((name, str(given[key])))
+    return params
+
+
+def _image_params(filters: ImageFilters) -> list[tuple[str, str]]:
+    """Build the image search filter parameters.
+
+    Args:
+        filters: The filters given.
+
+    Returns:
+        The query parameters, in a fixed order.
+    """
+    params: list[tuple[str, str]] = []
+    if "from_date" in filters:
+        params.append(("from", api_timestamp(filters["from_date"])))
+    if "to_date" in filters:
+        params.append(("to", api_timestamp(filters["to_date"])))
+    if "site" in filters:
+        params.append(("siteSearch", _names(filters["site"])))
+    if "image_type" in filters:
+        params.append(("type", _names(filters["image_type"])))
+    if "size" in filters:
+        params.append(("size", str(filters["size"])))
+    if "collection" in filters:
+        params.append(("collection", _names(filters["collection"])))
+    if "safe_search" in filters:
+        params.append(("safeSearch", "on" if filters["safe_search"] else "off"))
+    return params
+
+
+def _history_params(options: HistoryFilters) -> list[tuple[str, str]]:
+    """Build the CDX option parameters.
+
+    Args:
+        options: The options given.
+
+    Returns:
+        The query parameters; one ``filter`` per filter.
+    """
+    params: list[tuple[str, str]] = []
+    if "match_type" in options:
+        params.append(("matchType", str(options["match_type"])))
+    if "from_date" in options:
+        params.append(("from", api_timestamp(options["from_date"])))
+    if "to_date" in options:
+        params.append(("to", api_timestamp(options["to_date"])))
+    if "filters" in options:
+        wanted = options["filters"]
+        expressions = [wanted] if isinstance(wanted, str) else list(wanted)
+        params.extend(("filter", str(e)) for e in expressions)
+    if "collapse_time" in options:
+        params.append(("collapseTime", str(options["collapse_time"])))
+    if "sort" in options:
+        params.append(("sort", str(options["sort"])))
+    if "closest" in options:
+        params.append(("closest", api_timestamp(options["closest"])))
+    return params
+
+
+def _items(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """Return the result items of a search answer.
+
+    Args:
+        payload: The decoded answer.
+        key: ``response_items`` or ``responseItems``.
+
+    Returns:
+        The items (an empty list when the key is missing or null).
+
+    Raises:
+        ArquivoResponseError: If the items are not a list of objects.
+    """
+    items = payload.get(key) or []
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        msg = f"Arquivo.pt answered {key} that is not a list of objects."
+        raise ArquivoResponseError(msg)
+    return items
+
+
+def _check_cap(max_results: int) -> None:
+    """Check ``max_results`` against :data:`MAX_RESULTS_CAP`.
+
+    Args:
+        max_results: The cap asked for.
+
+    Raises:
+        ValueError: If it is not between 1 and the hard cap.
+    """
+    if isinstance(max_results, bool) or not 1 <= max_results <= MAX_RESULTS_CAP:
+        msg = (
+            f"max_results must be between 1 and {MAX_RESULTS_CAP}, got {max_results!r}."
+        )
+        raise ValueError(msg)
+
+
+def _paginate(
+    fetch: Callable[[int, int], tuple[list[dict[str, Any]], bool]],
+    page_size: int,
+    max_results: int,
+    offset: int,
+    key: Callable[[dict[str, Any]], object],
+) -> Iterator[dict[str, Any]]:
+    """Yield results page after page, skipping repeats.
+
+    Each page asks for ``page_size`` results at the running offset, which
+    grows by ``page_size``. The service can return more results than asked
+    and its pages can overlap, so a result whose ``key`` was already seen is
+    skipped. Paging stops at ``max_results``, at an empty page, at a page with
+    nothing new, or when the service names no next page.
+
+    Args:
+        fetch: Gets ``(items, has_next)`` for a page size and offset.
+        page_size: Results per request.
+        max_results: Most results yielded.
+        offset: The first offset.
+        key: Identifies a result.
+
+    Yields:
+        The results, in the service's order.
+    """
+    seen: set[object] = set()
+    count = 0
+    start = offset
+    while True:
+        items, has_next = fetch(page_size, start)
+        fresh = 0
+        for item in items:
+            ident = key(item)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            fresh += 1
+            count += 1
+            yield item
+            if count >= max_results:
+                return
+        if not fresh or not has_next:
+            return
+        start += page_size
+
+
+def _join_lists(item: dict[str, Any]) -> dict[str, Any]:
+    """Join the list values of an image result into text.
+
+    Args:
+        item: One image result.
+
+    Returns:
+        A copy with every list joined by :data:`LIST_SEPARATOR`.
+    """
+    return {
+        k: LIST_SEPARATOR.join(str(v) for v in value)
+        if isinstance(value, list)
+        else value
+        for k, value in item.items()
+    }
+
+
+def _parse_stamps(values: pd.Series) -> pd.Series:
+    """Parse 14-digit timestamps into UTC datetimes.
+
+    Args:
+        values: The timestamps as text (missing or malformed ones allowed).
+
+    Returns:
+        ``datetime64[ns, UTC]`` values, ``NaT`` where a timestamp is missing
+        or malformed.
+    """
+    return pd.to_datetime(
+        values.astype("string"), format="%Y%m%d%H%M%S", utc=True, errors="coerce"
+    ).astype("datetime64[ns, UTC]")
+
+
+def _frame(
+    items: list[dict[str, Any]],
+    columns: tuple[str, ...],
+    stamps: dict[str, str],
+) -> pd.DataFrame:
+    """Build a result frame: parsed datetimes first, then the raw fields.
+
+    Known fields come in ``columns`` order, then any others the service sent.
+    An empty result has every known column. Integer fields become nullable
+    ``Int64`` (a CDX ``-`` becomes ``<NA>``); the timestamps stay as text.
+
+    Args:
+        items: The decoded results.
+        columns: The known fields, in order.
+        stamps: New datetime column name to the timestamp field it parses.
+
+    Returns:
+        The frame.
+    """
+    raw = pd.DataFrame(items)
+    if raw.empty:
+        raw = pd.DataFrame({c: pd.Series(dtype="object") for c in columns})
+    order = [c for c in columns if c in raw.columns]
+    order += [c for c in raw.columns if c not in order]
+    raw = raw[order]
+    for name in order:
+        if name in _INTEGER_FIELDS:
+            raw[name] = pd.to_numeric(raw[name], errors="coerce").astype("Int64")
+    parsed = {
+        new: _parse_stamps(raw[field])
+        for new, field in stamps.items()
+        if field in raw.columns
+    }
+    return pd.concat([pd.DataFrame(parsed, index=raw.index), raw], axis=1)
+
+
+def _search_frame(items: list[dict[str, Any]]) -> pd.DataFrame:
+    """Build the full-text search (and metadata) frame.
+
+    Args:
+        items: The decoded results.
+
+    Returns:
+        The frame (see :meth:`ArquivoClient.search`).
+    """
+    return _frame(items, SEARCH_COLUMNS, {"datetime": "tstamp"})

@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "arquivo-client: A typed Python wrapper for the public APIs of Arquivo.pt"
+abstract: >-
+  A typed Python wrapper for the public APIs of Arquivo.pt, the Portuguese web
+  archive: full-text and image search, capture metadata, the CDX history of a
+  URL, archived pages and their extracted text, returned as pandas DataFrames.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-12-11"
+license: MIT
+repository-code: "https://github.com/hmorao95/arquivo-client"
+url: "https://github.com/hmorao95/arquivo-client"
+keywords:
+  - web archive
+  - arquivo.pt
+  - portugal
+  - cdx
+  - full-text search

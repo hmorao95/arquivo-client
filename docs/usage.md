@@ -1,0 +1,166 @@
+# Usage
+
+## Searching, history, pages and text
+
+```python
+from arquivo import ArquivoClient
+
+# Use as a context manager so the HTTP session is closed for you.
+with ArquivoClient() as client:
+    # Full-text search: one page of up to 50 results (maxItems, up to 500).
+    hits = client.search("banco de portugal", from_date=2000, to_date=2005)
+    hits[["datetime", "title", "originalURL", "linkToArchive"]]
+
+    # Filters: sites (*.host includes subdomains), types, collections, language.
+    client.search("relatório anual", site="bportugal.pt", doc_type="pdf")
+
+    # Every page, up to max_results (hard cap 10,000).
+    client.search("euro", to_date=2002, max_items=500, all_pages=True, max_results=2000)
+
+    # One capture's metadata (exact 14-digit timestamp).
+    client.metadata("https://bportugal.pt/", "20000511203001")
+
+    # Every capture of a URL, or of a whole domain, from the CDX index.
+    client.history("bportugal.pt", to_date=2001)
+    client.history(
+        "bportugal.pt", match_type="domain", filters="status:200", limit=5000
+    )
+
+    # Image search.
+    client.images("lisboa", from_date=2010, size="lg", max_items=20)
+
+    # The archived page (the closest capture to the timestamp) and its text.
+    page = client.page("https://bportugal.pt/", "20000511203001")
+    page.timestamp, page.content_type, page.encoding
+    page.text  # decoded with the page's own charset
+    page.save("bportugal-2000.html")
+    client.extracted_text("https://bportugal.pt/", "20000511203001")
+
+    # Any frame to a file.
+    client.to_csv(hits, "hits.csv")
+    client.to_excel(hits, "hits.xlsx")
+    client.to_parquet(hits, "hits.parquet")
+```
+
+What the options mean:
+
+- **Dates** (`from_date`, `to_date`, `closest`) take a timestamp prefix as
+  text or a number (`2000`, `"2000-05"`, `"2000-05-11"`, `"20000511203001"`),
+  a `date` or a `datetime` (converted to UTC). Arquivo.pt reads a short `to`
+  as the *end* of its period, so `to_date=2005` keeps all of 2005.
+- **Timestamps** of captures are 14 digits, `YYYYMMDDhhmmss`, in UTC, and are
+  the time of the *crawl*, not of publication. `metadata` and
+  `extracted_text` need the exact one (take it from `history` or `search`);
+  `page` accepts a prefix and is redirected to the closest capture.
+- **Lists** (`site`, `doc_type`, `collection`, `fields`, `image_type`) take
+  one name, a comma-separated string or a list.
+- **Paging**: `max_items` and `offset` choose one page; `all_pages=True`
+  follows the pages until `max_results` (default 1,000, at most 10,000).
+  The service often returns more results than asked (31 for
+  `max_items=20`) and its pages overlap, so results already seen are skipped. `iter_search` and
+  `iter_images` yield results lazily, one request per page.
+- `search_page`, `images_page`, `metadata_raw` and `history_raw` return the
+  decoded answers as the service sent them.
+
+## Output
+
+Each frame keeps every field the service sent, under its own name, and adds
+parsed UTC datetimes (`datetime64[ns, UTC]`) in front:
+
+| Method | Added | Raw fields |
+|---|---|---|
+| `search` | `datetime` (from `tstamp`) | `title`, `originalURL`, `linkToArchive`, `tstamp`, `digest`, `mimeType`, `linkToScreenshot`, `linkToNoFrame`, `linkToExtractedText`, `linkToMetadata`, `linkToOriginalFile`, `snippet` (with `<em>` highlights), `collection` |
+| `metadata` | `datetime` | the search fields plus `contentLength`, `statusCode`, `fileName`, `offset` (nullable integers) |
+| `history` | `datetime` (from `timestamp`) | `urlkey`, `timestamp`, `url`, `mime`, `status`, `digest`, `length`, `offset`, `filename`, `collection`, `source`, `source-coll`; `status`, `length` and `offset` are nullable integers |
+| `images` | `img_datetime`, `page_datetime` | `imgSrc`, `imgWidth`, `imgHeight`, `imgTitle`, `imgAlt`, `imgCaption`, `imgTstamp`, `imgMimeType`, `imgLinkToArchive`, `imgDigest`, `pageURL`, `pageTstamp`, `pageTitle`, `pageLinkToArchive`, `collection`; list fields are joined with `" | "` |
+
+The 14-digit timestamps stay as text, ready for `page`, `metadata` and
+`extracted_text`. An empty result has every column. `as_polars=True` returns a
+`polars.DataFrame` (install the `polars` extra:
+`pip install "arquivo-client[polars]"`). Excel output drops the time zone (the
+times stay UTC).
+
+## Request limits
+
+Arquivo.pt publishes per-IP limits (<https://github.com/arquivo/pwa-technologies/wiki/APIs>,
+read 11 December 2026): **250 requests per 60 s** for the full-text search and
+the CDX server, 400 for the image search and Memento, 4,000 for replay. A
+client over the limit gets HTTP 429 and "must decrease its access rate", and
+"IP addresses that exceed these limits will be permanently blocked from using
+Arquivo.pt".
+
+All the services share one host, so this client takes the strictest limit,
+250 per minute, as a hard ceiling (`arquivo.RATE_LIMIT`) and by default sends
+**one request per second**, well under it. Every request waits its turn,
+retries included; all clients in one Python process share the budget;
+separate processes are not coordinated.
+
+```python
+ArquivoClient(requests_per_second=0.5)  # slower: one request every 2 s
+ArquivoClient(requests_per_second=None)  # up to the limit, 250 per minute
+```
+
+Asking for more than the limit raises `wrapkit.http.RateLimitError`. Server
+errors (5xx) and dropped connections are retried up to three times with a
+growing pause. HTTP 429 is never retried: it raises
+`arquivo.ArquivoRateLimitError` at once. Full-text searches can take half a
+minute, so the read timeout is two minutes (`timeout=(10, 120)`).
+
+## Command line
+
+The CLI is generated from the library with
+[python-fire](https://github.com/google/python-fire). Run `arquivo --help`, or
+`arquivo search --help`, to see every flag (`python -m arquivo` works too;
+inside a uv project, prefix with `uv run`).
+
+```bash
+# Full-text search, to stdout as CSV or to a file
+arquivo search "banco de portugal" --from-date 2000 --to-date 2005 --max-items 20 --out results.csv
+arquivo search euro --site bportugal.pt --doc-type pdf --all-pages --max-results 200
+
+# Captures of a URL (CDX), of a whole domain, one a day
+arquivo history bportugal.pt
+arquivo history bportugal.pt --match-type domain --collapse-time 8 --cdx-filter status:200
+
+# Image search
+arquivo images lisboa --size lg --max-items 10
+
+# One capture: metadata, extracted text, the page itself
+arquivo metadata https://bportugal.pt/ 20000511203001
+arquivo text https://bportugal.pt/ 20000511203001
+arquivo page https://bportugal.pt/ 20000511203001 --out page.html
+
+# Progress on stderr and a full debug log
+arquivo --log-level info --log-file arquivo.log history bportugal.pt
+```
+
+Tables print as CSV; `--out` writes CSV, Excel, Parquet or JSON by extension.
+A bare file name (`results.csv`) is written under `outputs/`; a path with a
+folder is used as given. `page --out` saves the bytes unchanged; without it the
+decoded page is printed. Piped or redirected output is UTF-8. A service error, a capture not found or an invalid
+argument prints a one-line `Error: ...` message and exits with status 1; the
+traceback goes to the log.
+
+## Logging
+
+The library logs to the `arquivo` logger and stays silent until you attach a
+handler: each request (its path and query, HTTP status and time) at `DEBUG`,
+one summary per call at `INFO`, retries at `WARNING`.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("arquivo").setLevel(logging.INFO)
+```
+
+## Errors
+
+Every package error derives from `arquivo.ArquivoError`. A refused request
+raises `arquivo.ArquivoHTTPError` (with `status_code`, `url` and the service's
+message in `detail`); a missing capture or text raises its subclass
+`ArquivoNotFoundError` (also for a metadata lookup that finds nothing, which
+the service answers with HTTP 200 and no items); HTTP 429 raises
+`ArquivoRateLimitError`. A success answer in an unexpected shape raises
+`ArquivoResponseError` (also a `ValueError`). Bad arguments raise
+`ValueError` before any request is sent.
