@@ -30,7 +30,6 @@ from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, use
 from wrapkit.io import write_frame
 from wrapkit.log import package_logger
 
-from arquivo._version import __version__
 from arquivo.exceptions import (
     ArquivoHTTPError,
     ArquivoNotFoundError,
@@ -185,7 +184,7 @@ _INTEGER_FIELDS = frozenset(
 LIST_SEPARATOR = " | "
 
 # The package logger. As a library it only emits records; its NullHandler keeps
-# them silent until an application (or the CLI, see ``arquivo.__main__``)
+# them silent until an application (or the CLI, see ``arquivo.cli``)
 # attaches a handler. The service is public and keyless: nothing to redact.
 _log = package_logger("arquivo")
 
@@ -237,6 +236,10 @@ class ArquivoClient:
             RateLimitError: If ``requests_per_second`` is faster than
                 :data:`RATE_LIMIT` (``wrapkit.http.RateLimitError``).
         """  # ruff: ignore[extraneous-docstring-exception] - RateLimitError propagates from wrapkit Throttle
+        # Imported here: ``arquivo/__init__.py`` imports this module, so the
+        # version it defines is only importable once the package has loaded.
+        from arquivo import __version__
+
         # Strip a trailing slash so path joins never produce a double slash.
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout

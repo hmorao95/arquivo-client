@@ -24,12 +24,13 @@ Layout:
     `ImageFilters`, `HistoryFilters`) and the timestamp helpers
     (`api_timestamp`, `parse_timestamp`).
   - `exceptions.py`: `ArquivoError` and its subclasses.
-  - `__main__.py`: the Fire CLI (`ArquivoCLI`; `main`, which returns the
+  - `cli.py`: the Fire CLI (`ArquivoCLI`; `main`, which returns the
     command's value for callers and tests; `cli`, the console-script entry
-    point, which returns `None` so a successful command exits 0); also enables
-    `python -m arquivo`.
-  - `_version.py`: `__version__` (the client reads it for its User-Agent).
-  - `__init__.py`: re-exports the public API; `py.typed` marks it typed.
+    point (`arquivo = "arquivo.cli:cli"`), which writes UTF-8 to pipes and
+    returns `None` so a successful command exits 0).
+  - `__main__.py`: only imports `cli` and runs it, for `python -m arquivo`.
+  - `__init__.py`: re-exports the public API and defines `__version__` (the
+    client imports it lazily for its User-Agent); `py.typed` marks it typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds real answers
   recorded on 2026-12-11 with all archived content replaced by made-up text
   (two files made up entirely), credited in
@@ -166,7 +167,7 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - A test that needs another answer edits a `load()`ed fixture in memory. To
   add a fixture, record one small real answer (a handful of requests at most),
   trim it and list it in `tests/fixtures/NOTICE.md`.
-- CLI tests drive `arquivo.__main__.main([...])` with an argv list; each test
+- CLI tests drive `arquivo.cli.main([...])` with an argv list; each test
   runs in a temporary folder, so `outputs/` lands there.
 - The autouse fixtures patch wrapkit's sleeps and reset the shared throttle.
 - `tests/test_live.py` is marked `live` (deselected by default; run with
@@ -198,7 +199,7 @@ archived content (the sdist and wheel leave `tests/` out).
   1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
      section and update the compare links at the bottom;
   2. bump the version in **`pyproject.toml`**, **`CITATION.cff`** (`version` and
-     `date-released`), **`src/arquivo/_version.py`** (`__version__`), the README
+     `date-released`), **`src/arquivo/__init__.py`** (`__version__`), the README
      citation line, and **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
