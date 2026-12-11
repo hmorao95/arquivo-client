@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import responses
 
-from arquivo.__main__ import _number, _utf8_pipes, cli, main
+from arquivo.cli import _number, _utf8_pipes, cli, main
 from tests.conftest import (
     BASE,
     BP_STAMP,

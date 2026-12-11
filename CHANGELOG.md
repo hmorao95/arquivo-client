@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Code moved to the standard wrapper layout (`cli.py`, `client.py`,
+  `exceptions.py`, `models.py`): the Fire CLI (`ArquivoCLI`, `main`, `cli`)
+  moved from `__main__.py` to `cli.py`, and `__main__.py` now only runs `cli`;
+  the console script now targets `arquivo.cli:cli`. `_version.py` is gone:
+  `__version__` lives in `__init__.py` (the client imports it from there for
+  its User-Agent, and the publish workflow's version check reads it there).
+  Public imports from `arquivo` are unchanged.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

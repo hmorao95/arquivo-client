@@ -23,7 +23,7 @@ import wrapkit.http
 from responses import matchers
 
 from arquivo import ArquivoClient
-from arquivo.__main__ import _CLI_HANDLER_FLAG
+from arquivo.cli import _CLI_HANDLER_FLAG
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

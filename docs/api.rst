@@ -58,6 +58,6 @@ Exceptions
 Command line
 ------------
 
-.. autofunction:: arquivo.__main__.main
+.. autofunction:: arquivo.cli.main
 
-.. autofunction:: arquivo.__main__.cli
+.. autofunction:: arquivo.cli.cli

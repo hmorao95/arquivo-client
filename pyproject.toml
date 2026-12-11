@@ -39,7 +39,7 @@ Issues = "https://github.com/hmorao95/arquivo-client/issues"
 [project.scripts]
 # cli(), not main(): main returns the command's value, which sys.exit in the
 # console-script wrapper would echo to stderr and turn into exit status 1.
-arquivo = "arquivo.__main__:cli"
+arquivo = "arquivo.cli:cli"
 
 [project.optional-dependencies]
 # as_polars=True output; pyarrow (for the conversion) is already a runtime dependency.
@@ -212,7 +212,7 @@ ignore = [
 "src/arquivo/client.py" = [
     "any-type", # the private JSON helpers carry decoded, untyped JSON
 ]
-"src/arquivo/__main__.py" = [
+"src/arquivo/cli.py" = [
     "any-type", # main() returns whatever the Fire-dispatched subcommand returns
 ]
 "examples/*" = [
