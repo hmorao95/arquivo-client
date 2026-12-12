@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every pre-commit hook is pinned to a commit SHA, and new hooks check
+  `pyproject.toml` (validate-pyproject), keep `uv.lock` in step (uv-lock) and
+  check the workflows (zizmor, actionlint, check-github-workflows). Git
+  normalises line endings to LF (`.gitattributes`); an `.editorconfig` and a
+  pull request template were added. `CLAUDE.md` now only points to
+  `AGENTS.md`, which gained guidance on writing for readers and on code review.
 - Code moved to the standard wrapper layout (`cli.py`, `client.py`,
   `exceptions.py`, `models.py`): the Fire CLI (`ArquivoCLI`, `main`, `cli`)
   moved from `__main__.py` to `cli.py`, and `__main__.py` now only runs `cli`;
@@ -16,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `__version__` lives in `__init__.py` (the client imports it from there for
   its User-Agent, and the publish workflow's version check reads it there).
   Public imports from `arquivo` are unchanged.
+
+### Security
+
+- The workflows check out the repository without keeping the GitHub token in
+  the Git configuration (`persist-credentials: false`), and Dependabot waits
+  seven days after a release before proposing it.
 
 ## [0.1.0] - 2026-12-11
 
