@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+# An ISO-8859-1 page shaped like a replay answer; the tests compare its bytes
+# exactly, so Git must not convert it.
+tests/fixtures/replay_bportugal_id.html -text
