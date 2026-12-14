@@ -35,7 +35,7 @@ Layout:
   recorded on 2026-12-11 with all archived content replaced by made-up text
   (two files made up entirely), credited in
   `tests/fixtures/NOTICE.md`.
-- `docs/`: the Sphinx site (built in CI, not deployed).
+- `docs/`: the Sphinx site (built in CI, published to GitHub Pages).
 - `examples/`: runnable examples (they call the live service).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
