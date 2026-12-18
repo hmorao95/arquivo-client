@@ -260,7 +260,7 @@ In a clone, `uv sync` uses Python 3.12, set in `.python-version`.
 
 If you use this package, please cite it (see CITATION.cff):
 
-> Morão, H. (2026). *arquivo-client* (version 0.1.0). https://github.com/hmorao95/arquivo-client
+> Morão, H. (2026). *arquivo-client* (version 0.2.0). https://github.com/hmorao95/arquivo-client
 
 Please also cite Arquivo.pt as the source of the archived content (see below).
 
