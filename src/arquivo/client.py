@@ -1,4 +1,5 @@
-"""HTTP client for the public APIs of Arquivo.pt, the Portuguese web archive.
+"""
+This module provides the HTTP client for the public APIs of Arquivo.pt, the Portuguese web archive.
 
 The public entry point is :class:`ArquivoClient`. It wraps five services under
 ``https://arquivo.pt``:
@@ -16,44 +17,62 @@ Search, metadata and history results are :class:`pandas.DataFrame` objects
 UTC datetimes.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import re
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-from urllib.parse import urlencode, urlsplit
+import json  # For decoding CDX lines
+import re  # For the replay path of a final URL
+from typing import (
+    TYPE_CHECKING,  # For the type-checking guard
+    Any,  # For loose JSON types
+    Literal,  # For the as_polars overloads
+    overload,  # For typing pandas and polars results apart
+    override,  # For marking overridden base-client methods
+)
+from urllib.parse import (
+    urlencode,  # For logging the query as it is sent
+    urlsplit,  # For keying the throttle by host
+)
 
-import pandas as pd
-import requests
-from wrapkit.client import BaseClient
-from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.io import write_frame
-from wrapkit.log import package_logger
+import pandas as pd  # For the result frames
+import requests  # For the session and response types and status codes
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.frames import as_polars as _to_polars  # For converting results to polars
+from wrapkit.http import (
+    RateLimit,  # For the published rate limit
+    RetryPolicy,  # For the retry policy
+)
+from wrapkit.io import write_frame  # For writing result frames
+from wrapkit.log import package_logger  # For the package logger
 
 from arquivo.exceptions import (
-    ArquivoError,
-    ArquivoHTTPError,
-    ArquivoNotFoundError,
-    ArquivoRateLimitError,
-    ArquivoResponseError,
+    ArquivoError,  # For the package's base error
+    ArquivoHTTPError,  # For other non-success answers
+    ArquivoNotFoundError,  # For HTTP 404 answers
+    ArquivoRateLimitError,  # For HTTP 429 answers
+    ArquivoResponseError,  # For answers not in the documented shape
 )
-from arquivo.models import ArchivedPage, api_timestamp
+from arquivo.models import (
+    ArchivedPage,  # For the fetched pages
+    api_timestamp,  # For the timestamp arguments
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
-    from pathlib import Path
-    from typing import Unpack
+    from collections.abc import (
+        Callable,  # For annotating the page fetchers
+        Iterator,  # For annotating the result iterators
+    )
+    from pathlib import Path  # For annotating output paths
+    from typing import Unpack  # For typing the filter keyword arguments
 
-    import polars as pl
-    from wrapkit.io import FrameFormat
+    import polars as pl  # For annotating polars results
+    from wrapkit.io import FrameFormat  # For annotating the output format
 
     from arquivo.models import (
-        DateLike,
-        HistoryFilters,
-        ImageFilters,
-        Names,
-        SearchFilters,
+        DateLike,  # For annotating date arguments
+        HistoryFilters,  # For typing the history options
+        ImageFilters,  # For typing the image filters
+        Names,  # For annotating name lists
+        SearchFilters,  # For typing the search filters
     )
 
 DEFAULT_BASE_URL = "https://arquivo.pt"
@@ -198,7 +217,8 @@ _DETAIL_CHARS = 200
 
 
 class ArquivoClient(BaseClient):
-    """A thin, typed wrapper over the public APIs of Arquivo.pt.
+    """
+    This class is a thin, typed wrapper over the public APIs of Arquivo.pt.
 
     The session, User-Agent, timeouts, retries and throttle come from
     :class:`wrapkit.client.BaseClient`. The client keeps no answers: every
@@ -238,7 +258,8 @@ class ArquivoClient(BaseClient):
         session: requests.Session | None = None,
         requests_per_second: float | None = DEFAULT_REQUESTS_PER_SECOND,
     ) -> None:
-        """Configure the client.
+        """
+        This method configures the client.
 
         Args:
             base_url: Root URL of Arquivo.pt.
@@ -272,7 +293,8 @@ class ArquivoClient(BaseClient):
 
     @override
     def _throttle_key(self) -> str:
-        """Return the key the throttle shares its history under.
+        """
+        This method returns the key the throttle shares its history under.
 
         One throttle per host, shared by every client in the process.
 
@@ -290,7 +312,8 @@ class ArquivoClient(BaseClient):
         pairs: list[tuple[str, Any]],
         body: object = None,
     ) -> None:
-        """Log a request at DEBUG: method, path and the URL-encoded query.
+        """
+        This method logs a request at DEBUG: method, path and the URL-encoded query.
 
         Args:
             method: The HTTP method.
@@ -303,7 +326,8 @@ class ArquivoClient(BaseClient):
 
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
-        """Turn a non-success answer into the package's exception.
+        """
+        This method turns a non-success answer into the package's exception.
 
         Args:
             resp: The answer, after any retries.
@@ -321,7 +345,8 @@ class ArquivoClient(BaseClient):
     def _request(
         self, path: str, params: list[tuple[str, str]] | None, label: str
     ) -> requests.Response:
-        """Send one GET request through the throttle and retries.
+        """
+        This method sends one GET request through the throttle and retries.
 
         Args:
             path: The path under :attr:`base_url`, starting with ``/``.
@@ -339,7 +364,8 @@ class ArquivoClient(BaseClient):
         return self._send("GET", path, params=params, label=label, log_label=path)
 
     def _get_json(self, path: str, params: list[tuple[str, str]], label: str) -> Any:
-        """Send a GET request and decode its JSON object.
+        """
+        This method sends a GET request and decodes its JSON object.
 
         Args:
             path: The path under :attr:`base_url`.
@@ -374,7 +400,8 @@ class ArquivoClient(BaseClient):
         offset: int = 0,
         **filters: Unpack[SearchFilters],
     ) -> dict[str, Any]:
-        """Run one full-text search request and return the decoded answer.
+        """
+        This method runs one full-text search request and returns the decoded answer.
 
         Args:
             query: The search terms. ``"exact phrase"`` and ``-excluded``
@@ -416,7 +443,8 @@ class ArquivoClient(BaseClient):
         offset: int = 0,
         **filters: Unpack[SearchFilters],
     ) -> Iterator[dict[str, Any]]:
-        """Iterate over full-text search results, page after page.
+        """
+        This method iterates over full-text search results, page after page.
 
         Pages are fetched lazily, one request each. A result already seen
         (the service's pages can overlap) is skipped.
@@ -479,7 +507,8 @@ class ArquivoClient(BaseClient):
         as_polars: bool = False,
         **filters: Unpack[SearchFilters],
     ) -> pd.DataFrame | pl.DataFrame:
-        """Search the full text of the archive.
+        """
+        This method searches the full text of the archive.
 
         Args:
             query: The search terms. ``"exact phrase"`` and ``-excluded``
@@ -524,7 +553,8 @@ class ArquivoClient(BaseClient):
     # -- metadata ------------------------------------------------------------
 
     def metadata_raw(self, url: str, timestamp: DateLike) -> dict[str, Any]:
-        """Look up the metadata of one capture and return the decoded item.
+        """
+        This method looks up the metadata of one capture and returns the decoded item.
 
         Args:
             url: The archived URL.
@@ -564,7 +594,8 @@ class ArquivoClient(BaseClient):
     def metadata(
         self, url: str, timestamp: DateLike, *, as_polars: bool = False
     ) -> pd.DataFrame | pl.DataFrame:
-        """Look up the metadata of one capture as a one-row frame.
+        """
+        This method looks up the metadata of one capture as a one-row frame.
 
         Args:
             url: The archived URL.
@@ -587,7 +618,8 @@ class ArquivoClient(BaseClient):
         limit: int = DEFAULT_MAX_RESULTS,
         **options: Unpack[HistoryFilters],
     ) -> list[dict[str, Any]]:
-        """Fetch the CDX records of a URL and return them decoded.
+        """
+        This method fetches the CDX records of a URL and returns them decoded.
 
         Args:
             url: The URL (or prefix, host or domain with ``match_type``).
@@ -653,7 +685,8 @@ class ArquivoClient(BaseClient):
         as_polars: bool = False,
         **options: Unpack[HistoryFilters],
     ) -> pd.DataFrame | pl.DataFrame:
-        """List the captures of a URL from the CDX index.
+        """
+        This method lists the captures of a URL from the CDX index.
 
         Args:
             url: The URL, such as ``"bportugal.pt"`` or
@@ -691,7 +724,8 @@ class ArquivoClient(BaseClient):
         offset: int = 0,
         **filters: Unpack[ImageFilters],
     ) -> dict[str, Any]:
-        """Run one image search request and return the decoded answer.
+        """
+        This method runs one image search request and returns the decoded answer.
 
         Args:
             query: The search terms.
@@ -730,7 +764,8 @@ class ArquivoClient(BaseClient):
         offset: int = 0,
         **filters: Unpack[ImageFilters],
     ) -> Iterator[dict[str, Any]]:
-        """Iterate over image search results, page after page.
+        """
+        This method iterates over image search results, page after page.
 
         Args:
             query: The search terms.
@@ -791,7 +826,8 @@ class ArquivoClient(BaseClient):
         as_polars: bool = False,
         **filters: Unpack[ImageFilters],
     ) -> pd.DataFrame | pl.DataFrame:
-        """Search the archived images.
+        """
+        This method searches the archived images.
 
         Args:
             query: The search terms.
@@ -841,7 +877,8 @@ class ArquivoClient(BaseClient):
     def page(
         self, url: str, timestamp: DateLike, *, original: bool = True
     ) -> ArchivedPage:
-        """Fetch an archived capture of a URL.
+        """
+        This method fetches an archived capture of a URL.
 
         The replay service redirects to the capture closest to ``timestamp``,
         so a partial timestamp (``2000``) works; the capture served is in
@@ -882,7 +919,8 @@ class ArquivoClient(BaseClient):
         )
 
     def extracted_text(self, url: str, timestamp: DateLike) -> str:
-        """Fetch the text Arquivo.pt extracted from a capture.
+        """
+        This method fetches the text Arquivo.pt extracted from a capture.
 
         Args:
             url: The archived URL.
@@ -913,7 +951,8 @@ class ArquivoClient(BaseClient):
         path: str | Path,
         fmt: FrameFormat | None = None,
     ) -> Path:
-        """Write a result frame to a file, by extension or ``fmt``.
+        """
+        This method writes a result frame to a file, by extension or ``fmt``.
 
         Args:
             frame: A frame this client returned (pandas or polars).
@@ -932,7 +971,8 @@ class ArquivoClient(BaseClient):
 
     @classmethod
     def to_csv(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
-        """Write a result frame to a CSV file.
+        """
+        This method writes a result frame to a CSV file.
 
         Args:
             frame: A frame this client returned.
@@ -945,7 +985,8 @@ class ArquivoClient(BaseClient):
 
     @classmethod
     def to_excel(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
-        """Write a result frame to an Excel workbook (sheet ``data``).
+        """
+        This method writes a result frame to an Excel workbook (sheet ``data``).
 
         Time zones are dropped (Excel has none); the times stay UTC.
 
@@ -960,7 +1001,8 @@ class ArquivoClient(BaseClient):
 
     @classmethod
     def to_parquet(cls, frame: pd.DataFrame | pl.DataFrame, path: str | Path) -> Path:
-        """Write a result frame to a Parquet file.
+        """
+        This method writes a result frame to a Parquet file.
 
         Args:
             frame: A frame this client returned.
@@ -978,7 +1020,8 @@ class ArquivoClient(BaseClient):
 
 
 def _raise_for_error(response: requests.Response) -> None:
-    """Turn a non-success answer into the package's exception.
+    """
+    This function turns a non-success answer into the package's exception.
 
     The search and text services answer errors with a JSON body
     (``message``, ``httpStatus``, ``timestamp``); replay and CDX may answer
@@ -1016,7 +1059,8 @@ def _raise_for_error(response: requests.Response) -> None:
 
 
 def _names(value: Names) -> str:
-    """Join one name or several into the comma-separated list the API takes.
+    """
+    This function joins one name or several into the comma-separated list the API takes.
 
     Args:
         value: A name, a comma-separated string, or a sequence of names.
@@ -1030,7 +1074,8 @@ def _names(value: Names) -> str:
 
 
 def _paging(max_items: int, offset: int, most: int) -> list[tuple[str, str]]:
-    """Validate and build the ``maxItems`` and ``offset`` parameters.
+    """
+    This function validates and builds the ``maxItems`` and ``offset`` parameters.
 
     Args:
         max_items: Results per page.
@@ -1053,7 +1098,8 @@ def _paging(max_items: int, offset: int, most: int) -> list[tuple[str, str]]:
 
 
 def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
-    """Build the full-text search filter parameters.
+    """
+    This function builds the full-text search filter parameters.
 
     Args:
         filters: The filters given.
@@ -1090,7 +1136,8 @@ def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
 
 
 def _image_params(filters: ImageFilters) -> list[tuple[str, str]]:
-    """Build the image search filter parameters.
+    """
+    This function builds the image search filter parameters.
 
     Args:
         filters: The filters given.
@@ -1117,7 +1164,8 @@ def _image_params(filters: ImageFilters) -> list[tuple[str, str]]:
 
 
 def _history_params(options: HistoryFilters) -> list[tuple[str, str]]:
-    """Build the CDX option parameters.
+    """
+    This function builds the CDX option parameters.
 
     Args:
         options: The options given.
@@ -1146,7 +1194,8 @@ def _history_params(options: HistoryFilters) -> list[tuple[str, str]]:
 
 
 def _items(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """Return the result items of a search answer.
+    """
+    This function returns the result items of a search answer.
 
     Args:
         payload: The decoded answer.
@@ -1166,7 +1215,8 @@ def _items(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
 
 
 def _check_cap(max_results: int) -> None:
-    """Check ``max_results`` against :data:`MAX_RESULTS_CAP`.
+    """
+    This function checks ``max_results`` against :data:`MAX_RESULTS_CAP`.
 
     Args:
         max_results: The cap asked for.
@@ -1188,7 +1238,8 @@ def _paginate(
     offset: int,
     key: Callable[[dict[str, Any]], object],
 ) -> Iterator[dict[str, Any]]:
-    """Yield results page after page, skipping repeats.
+    """
+    This function yields results page after page, skipping repeats.
 
     Each page asks for ``page_size`` results at the running offset, which
     grows by ``page_size``. The service can return more results than asked
@@ -1228,7 +1279,8 @@ def _paginate(
 
 
 def _join_lists(item: dict[str, Any]) -> dict[str, Any]:
-    """Join the list values of an image result into text.
+    """
+    This function joins the list values of an image result into text.
 
     Args:
         item: One image result.
@@ -1245,7 +1297,8 @@ def _join_lists(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_stamps(values: pd.Series) -> pd.Series:
-    """Parse 14-digit timestamps into UTC datetimes.
+    """
+    This function parses 14-digit timestamps into UTC datetimes.
 
     Args:
         values: The timestamps as text (missing or malformed ones allowed).
@@ -1264,7 +1317,8 @@ def _frame(
     columns: tuple[str, ...],
     stamps: dict[str, str],
 ) -> pd.DataFrame:
-    """Build a result frame: parsed datetimes first, then the raw fields.
+    """
+    This function builds a result frame: parsed datetimes first, then the raw fields.
 
     Known fields come in ``columns`` order, then any others the service sent.
     An empty result has every known column. Integer fields become nullable
@@ -1296,7 +1350,8 @@ def _frame(
 
 
 def _search_frame(items: list[dict[str, Any]]) -> pd.DataFrame:
-    """Build the full-text search (and metadata) frame.
+    """
+    This function builds the full-text search (and metadata) frame.
 
     Args:
         items: The decoded results.

@@ -1,4 +1,5 @@
-"""Data objects, option types and timestamp helpers of the :mod:`arquivo` package.
+"""
+This module provides data objects, option types and timestamp helpers of the :mod:`arquivo` package.
 
 Arquivo.pt writes every capture time as a 14-digit UTC timestamp,
 ``YYYYMMDDhhmmss`` (for example ``20000511203001``), and accepts shorter
@@ -7,17 +8,25 @@ prefixes (``2000``, ``200005``, ``20000511``) in its date filters.
 :func:`parse_timestamp` reads it back as a time-zone-aware UTC datetime.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import re
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
-from email.utils import parsedate_to_datetime
-from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict
+import re  # For the separators in date text
+from dataclasses import dataclass  # For the frozen page model
+from datetime import (
+    UTC,  # For UTC timestamps
+    date,  # For date arguments
+    datetime,  # For datetime arguments and parsed times
+)
+from email.utils import parsedate_to_datetime  # For the Memento-Datetime header
+from pathlib import Path  # For the path a page is saved to
+from typing import (
+    TYPE_CHECKING,  # For the type-checking guard
+    Literal,  # For the documented option values
+    TypedDict,  # For the filter and option types
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Sequence  # For the name-list type
 
 #: What the date arguments accept: a timestamp prefix as text or a number
 #: (``"2000"``, ``2000``, ``"2000-05-11"``, ``"20000511203001"``), a
@@ -50,7 +59,8 @@ _SNIFF_BYTES = 4096
 
 
 def api_timestamp(value: DateLike) -> str:
-    """Convert a date into the digits-only timestamp Arquivo.pt expects.
+    """
+    This function converts a date into the digits-only timestamp Arquivo.pt expects.
 
     Args:
         value: A timestamp prefix (``"2000"``, ``200005``, ``"2000-05-11"``,
@@ -89,7 +99,8 @@ def api_timestamp(value: DateLike) -> str:
 
 
 def parse_timestamp(value: str) -> datetime:
-    """Read a 14-digit Arquivo.pt timestamp as a UTC datetime.
+    """
+    This function reads a 14-digit Arquivo.pt timestamp as a UTC datetime.
 
     Args:
         value: The timestamp, such as ``"20000511203001"``.
@@ -104,7 +115,8 @@ def parse_timestamp(value: str) -> datetime:
 
 
 class SearchFilters(TypedDict, total=False):
-    """Filters of the full-text search (all optional).
+    """
+    This class holds the filters of the full-text search (all optional).
 
     Attributes:
         from_date: Earliest capture date (``from``); a shorter prefix is the
@@ -148,7 +160,8 @@ class SearchFilters(TypedDict, total=False):
 
 
 class ImageFilters(TypedDict, total=False):
-    """Filters of the image search (all optional).
+    """
+    This class holds the filters of the image search (all optional).
 
     Attributes:
         from_date: Earliest capture date (``from``; the service's default is
@@ -176,7 +189,8 @@ class ImageFilters(TypedDict, total=False):
 
 
 class HistoryFilters(TypedDict, total=False):
-    """Options of the CDX (URL history) request (all optional).
+    """
+    This class holds the options of the CDX (URL history) request (all optional).
 
     Attributes:
         match_type: ``exact`` (the default), ``prefix`` (every URL under a
@@ -206,7 +220,8 @@ class HistoryFilters(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class ArchivedPage:
-    """One archived capture of a URL, as the replay service returned it.
+    """
+    This class is one archived capture of a URL, as the replay service returned it.
 
     Attributes:
         url: The URL asked for.
@@ -234,7 +249,8 @@ class ArchivedPage:
 
     @property
     def captured_at(self) -> datetime | None:
-        """The capture time (UTC), or ``None`` if the timestamp is unreadable.
+        """
+        This method returns the capture time (UTC), or ``None`` if the timestamp is unreadable.
 
         The replay service's redirect can name a shortened timestamp (12
         digits, without the seconds); it is read to the precision given.
@@ -249,7 +265,8 @@ class ArchivedPage:
 
     @property
     def encoding(self) -> str | None:
-        """The charset named in the ``Content-Type`` header or an HTML ``<meta>`` tag.
+        """
+        This method returns the charset named in the ``Content-Type`` header or an HTML ``<meta>`` tag.
 
         Archived pages often predate UTF-8 (``iso-8859-1`` is common) and the
         replay header seldom names a charset, so the page's own ``<meta>``
@@ -265,7 +282,8 @@ class ArchivedPage:
 
     @property
     def text(self) -> str:
-        """The body decoded with :attr:`encoding` (UTF-8 if none is named).
+        """
+        This method returns the body decoded with :attr:`encoding` (UTF-8 if none is named).
 
         Undecodable bytes, and an unknown charset name, fall back to
         replacement characters rather than an error.
@@ -276,7 +294,8 @@ class ArchivedPage:
             return self.content.decode("utf-8", errors="replace")
 
     def save(self, path: str | Path) -> Path:
-        """Write the body, unchanged, to a file.
+        """
+        This method writes the body, unchanged, to a file.
 
         Args:
             path: The destination; its parent folder must exist.
@@ -290,7 +309,8 @@ class ArchivedPage:
 
     @staticmethod
     def parse_memento_datetime(header: str | None) -> datetime | None:
-        """Parse a ``Memento-Datetime`` header (an HTTP date).
+        """
+        This method parses a ``Memento-Datetime`` header (an HTTP date).
 
         Args:
             header: The header value, or ``None``.

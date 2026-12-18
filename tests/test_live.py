@@ -1,16 +1,16 @@
-"""One live smoke test of the real Arquivo.pt APIs (opt in with ``-m live``)."""
+"""This module holds one live smoke test of the real Arquivo.pt APIs (opt in with ``-m live``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import pandas as pd
-import pytest
+import pandas as pd  # For checking the earliest capture's time
+import pytest  # For the live marker
 
-from arquivo import ArquivoClient
+from arquivo import ArquivoClient  # For the client under test
 
 
 @pytest.mark.live
 def test_live_history_and_metadata():
-    """Live: three CDX captures of bportugal.pt, then one capture's metadata (2 requests)."""
+    """This function checks, live, three CDX captures of bportugal.pt, then one capture's metadata (2 requests)."""
     with ArquivoClient() as client:
         history = client.history("bportugal.pt", limit=3)
         assert len(history) == 3

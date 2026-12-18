@@ -1,12 +1,13 @@
-"""A runnable tour of arquivo-client (calls the live Arquivo.pt APIs, 5 requests).
+"""
+This module is a runnable tour of arquivo-client (calls the live Arquivo.pt APIs, 5 requests).
 
 Run with ``uv run python examples/quickstart.py``. Archived content is for
 educational, scientific or research use; cite "Arquivo.pt" with the date.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from arquivo import ArquivoClient
+from arquivo import ArquivoClient  # For the client the tour uses
 
 URL = "https://bportugal.pt/"
 

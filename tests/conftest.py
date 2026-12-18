@@ -1,4 +1,5 @@
-"""Shared pytest fixtures for the arquivo test-suite.
+"""
+This module provides shared pytest fixtures for the arquivo test-suite.
 
 The files in ``tests/fixtures`` are real answers of the Arquivo.pt APIs,
 recorded on 2026-12-11 (see ``tests/fixtures/NOTICE.md``). The tests never
@@ -6,24 +7,24 @@ touch the network: ``responses`` serves these answers, and any request to an
 unregistered URL fails the test.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import copy
-import json
-import logging
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qsl, urlsplit
+import copy  # For fresh copies of recorded answers
+import json  # For reading recorded answers
+import logging  # For resetting the package logger
+from pathlib import Path  # For the fixtures folder
+from typing import TYPE_CHECKING, Any  # For the type-checking guard and loose types
+from urllib.parse import parse_qsl, urlsplit  # For the query of a recorded request
 
-import pytest
-import responses
-from responses import matchers
+import pytest  # For fixtures and monkeypatching
+import responses  # For mocking the HTTP API
+from responses import matchers  # For matching query parameters
 
-from arquivo import ArquivoClient
-from arquivo.cli import _CLI_HANDLER_FLAG
+from arquivo import ArquivoClient  # For the client fixture
+from arquivo.cli import _CLI_HANDLER_FLAG  # For the CLI's handler flag
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator  # For annotating the client fixture
 
 # wrapkit's fixtures: fresh throttles and recorded sleeps.
 pytest_plugins = ["wrapkit.testing"]
@@ -42,7 +43,8 @@ _JSON: dict[str, Any] = {}
 
 
 def load(name: str) -> Any:
-    """Return a fresh copy of a recorded JSON answer.
+    """
+    This function returns a fresh copy of a recorded JSON answer.
 
     Args:
         name: The fixture's file name without ``.json``.
@@ -56,7 +58,8 @@ def load(name: str) -> Any:
 
 
 def raw(name: str) -> bytes:
-    """Return the bytes of a recorded answer.
+    """
+    This function returns the bytes of a recorded answer.
 
     Args:
         name: The fixture's file name, with its extension.
@@ -74,7 +77,8 @@ def add_json(
     params: dict[str, str] | None = None,
     status: int = 200,
 ) -> None:
-    """Register a JSON answer.
+    """
+    This function registers a JSON answer.
 
     Args:
         path: The path under ``BASE``, such as ``/textsearch``.
@@ -102,7 +106,8 @@ def add_body(
     status: int = 200,
     headers: dict[str, str] | None = None,
 ) -> None:
-    """Register a non-JSON answer (CDX lines, text, a page).
+    """
+    This function registers a non-JSON answer (CDX lines, text, a page).
 
     Args:
         path: The path under ``BASE``.
@@ -125,7 +130,8 @@ def add_body(
 
 
 def sent_url(index: int = 0) -> str:
-    """Return the URL of a recorded request.
+    """
+    This function returns the URL of a recorded request.
 
     Args:
         index: Which request, in order.
@@ -137,7 +143,8 @@ def sent_url(index: int = 0) -> str:
 
 
 def sent_params(index: int = 0) -> dict[str, str]:
-    """Return the query of a recorded request as a dict.
+    """
+    This function returns the query of a recorded request as a dict.
 
     Args:
         index: Which request, in order.
@@ -150,14 +157,14 @@ def sent_params(index: int = 0) -> dict[str, str]:
 
 @pytest.fixture
 def client() -> Iterator[ArquivoClient]:
-    """Return a client at the default rate (sleeps are recorded, not slept)."""
+    """This function returns a client at the default rate (sleeps are recorded, not slept)."""
     with ArquivoClient() as instance:
         yield instance
 
 
 @pytest.fixture(autouse=True)
 def _reset_package_logger() -> Iterator[None]:
-    """Undo any CLI logging setup a test made, so tests stay independent."""
+    """This function undoes any CLI logging setup a test made, so tests stay independent."""
     yield
     log = logging.getLogger("arquivo")
     for handler in list(log.handlers):
@@ -169,7 +176,8 @@ def _reset_package_logger() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
-    """Record wrapkit's throttle and retry sleeps instead of sleeping.
+    """
+    This function records wrapkit's throttle and retry sleeps instead of sleeping.
 
     The throttle's request history is shared per host across clients, so it
     is also cleared, letting each test start with a fresh budget.
@@ -186,5 +194,5 @@ def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[f
 
 @pytest.fixture(autouse=True)
 def _outputs_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run each test in a temporary folder, so ``outputs/`` lands there."""
+    """This function runs each test in a temporary folder, so ``outputs/`` lands there."""
     monkeypatch.chdir(tmp_path)

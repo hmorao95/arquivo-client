@@ -1,17 +1,18 @@
-"""Exception types raised by the :mod:`arquivo` package."""
+"""This module defines the exception types raised by the :mod:`arquivo` package."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
 
 class ArquivoError(Exception):
-    """Base class for all errors raised by this package."""
+    """This class is the base class for all errors raised by this package."""
 
 
 class ArquivoHTTPError(ArquivoError):
-    """Raised when Arquivo.pt answers with a non-success status code."""
+    """This class is raised when Arquivo.pt answers with a non-success status code."""
 
     def __init__(self, status_code: int, url: str, message: str = "") -> None:
-        """Store the request context alongside the human-readable message.
+        """
+        This method stores the request context alongside the human-readable message.
 
         Args:
             status_code: HTTP status code returned by the service.
@@ -30,11 +31,12 @@ class ArquivoHTTPError(ArquivoError):
 
 
 class ArquivoNotFoundError(ArquivoHTTPError):
-    """Raised when the requested capture, text or record does not exist."""
+    """This class is raised when the requested capture, text or record does not exist."""
 
 
 class ArquivoRateLimitError(ArquivoHTTPError):
-    """Raised when Arquivo.pt answers HTTP 429 (too many requests).
+    """
+    This class is raised when Arquivo.pt answers HTTP 429 (too many requests).
 
     It is never retried: Arquivo.pt asks clients to slow down and states that
     IP addresses exceeding its limits are permanently blocked.
@@ -42,4 +44,4 @@ class ArquivoRateLimitError(ArquivoHTTPError):
 
 
 class ArquivoResponseError(ArquivoError, ValueError):
-    """Raised when a success answer is not in the shape the API documents."""
+    """This class is raised when a success answer is not in the shape the API documents."""

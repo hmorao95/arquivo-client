@@ -1,43 +1,48 @@
-"""Tests for the ``arquivo`` command line (python-fire), driven through ``main``."""
+"""This module tests the ``arquivo`` command line (python-fire), driven through ``main``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import logging
-from pathlib import Path
+import io  # For reading CSV output
+import logging  # For flushing the log file handler
+from pathlib import Path  # For the expected output path
 
-import pandas as pd
-import pytest
-import responses
+import pandas as pd  # For reading CSV output as frames
+import pytest  # For parametrised cases, monkeypatching and raises
+import responses  # For mocking the HTTP API
 
-from arquivo.cli import _number, _utf8_pipes, cli, main
+from arquivo.cli import (
+    _number,  # For the whole-number check under test
+    _utf8_pipes,  # For the UTF-8 stream switch under test
+    cli,  # For the console-script entry point
+    main,  # For running commands
+)
 from tests.conftest import (
-    BASE,
-    BP_STAMP,
-    BP_URL,
-    add_body,
-    add_json,
-    raw,
-    sent_params,
-    sent_url,
+    BASE,  # For the mocked base URL
+    BP_STAMP,  # For the recorded capture's timestamp
+    BP_URL,  # For the recorded capture's URL
+    add_body,  # For registering non-JSON answers
+    add_json,  # For registering JSON answers
+    raw,  # For recorded answer bytes
+    sent_params,  # For the query of a recorded request
+    sent_url,  # For the URL of a recorded request
 )
 
 
 def _read(out: str) -> pd.DataFrame:
-    """Parse CSV output, keeping text columns as text."""
+    """This function parses CSV output, keeping text columns as text."""
     return pd.read_csv(io.StringIO(out), dtype=str)
 
 
 @pytest.mark.parametrize("bad", ["7", 7.5, True])
 def test_number_must_be_whole(bad):
-    """Only a whole number is accepted."""
+    """This function checks that only a whole number is accepted."""
     with pytest.raises(ValueError, match="--limit"):
         _number(bad, "limit")
 
 
 @responses.activate
 def test_search_prints_csv(capsys):
-    """``arquivo search`` prints CSV and returns it; filters are sent as typed."""
+    """This function checks that ``arquivo search`` prints CSV and returns it; filters are sent as typed."""
     add_json(
         "/textsearch",
         "textsearch_bportugal",
@@ -71,7 +76,7 @@ def test_search_prints_csv(capsys):
 
 @responses.activate
 def test_search_query_with_comma_stays_text():
-    """A query with a comma is not split by Fire."""
+    """This function checks that a query with a comma is not split by Fire."""
     add_json("/textsearch", "textsearch_bportugal")
     main(["search", "lisboa, porto"])
     assert sent_params(0)["q"] == "lisboa, porto"
@@ -79,7 +84,7 @@ def test_search_query_with_comma_stays_text():
 
 @responses.activate
 def test_search_to_file_in_outputs():
-    """A bare ``--out`` name is written under ``outputs/``."""
+    """This function checks that a bare ``--out`` name is written under ``outputs/``."""
     add_json("/textsearch", "textsearch_bportugal")
     message = main(
         ["search", "banco", "--all-pages", "--max-results", "2", "--out", "results.csv"]
@@ -90,7 +95,7 @@ def test_search_to_file_in_outputs():
 
 @responses.activate
 def test_search_filters_all_flags():
-    """Every search flag reaches the request."""
+    """This function checks that every search flag reaches the request."""
     add_json("/textsearch", "textsearch_bportugal")
     main(
         [
@@ -117,7 +122,7 @@ def test_search_filters_all_flags():
 
 @responses.activate
 def test_history(tmp_path):
-    """``arquivo history`` prints the captures; options reach the request."""
+    """This function checks that ``arquivo history`` prints the captures; options reach the request."""
     add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
     out = main(
         [
@@ -152,7 +157,7 @@ def test_history(tmp_path):
 
 @responses.activate
 def test_images():
-    """``arquivo images`` prints image results; ``--unsafe`` turns safe search off."""
+    """This function checks that ``arquivo images`` prints image results; ``--unsafe`` turns safe search off."""
     add_json("/imagesearch", "imagesearch_lisboa")
     out = main(
         [
@@ -174,7 +179,7 @@ def test_images():
 
 @responses.activate
 def test_metadata():
-    """``arquivo metadata`` prints one row; the timestamp stays text."""
+    """This function checks that ``arquivo metadata`` prints one row; the timestamp stays text."""
     add_json(
         "/textsearch",
         "metadata_bportugal",
@@ -186,7 +191,7 @@ def test_metadata():
 
 @responses.activate
 def test_text_prints_and_writes():
-    """``arquivo text`` prints the text, or writes it with ``--out``."""
+    """This function checks that ``arquivo text`` prints the text, or writes it with ``--out``."""
     add_body(
         "/textextracted",
         raw("textextracted_bportugal.txt"),
@@ -202,7 +207,7 @@ def test_text_prints_and_writes():
 
 @responses.activate
 def test_page_prints_and_saves():
-    """``arquivo page`` prints the decoded page, or saves its bytes."""
+    """This function checks that ``arquivo page`` prints the decoded page, or saves its bytes."""
     add_body(
         f"/noFrame/replay/{BP_STAMP}id_/{BP_URL}",
         raw("replay_bportugal_id.html"),
@@ -220,7 +225,7 @@ def test_page_prints_and_saves():
 
 @responses.activate
 def test_page_replay_flag():
-    """``--replay`` asks for the rewritten replay."""
+    """This function checks that ``--replay`` asks for the rewritten replay."""
     add_body(
         f"/noFrame/replay/{BP_STAMP}/{BP_URL}", "<html/>", content_type="text/html"
     )
@@ -229,7 +234,7 @@ def test_page_replay_flag():
 
 @responses.activate
 def test_not_found_exits_1(capsys):
-    """An expected error prints one line and exits 1."""
+    """This function checks that an expected error prints one line and exits 1."""
     add_json("/textextracted", "error_404", status=404)
     with pytest.raises(SystemExit) as info:
         main(["text", BP_URL, BP_STAMP])
@@ -240,14 +245,14 @@ def test_not_found_exits_1(capsys):
 
 
 def test_bad_number_exits_1(capsys):
-    """A non-numeric ``--max-items`` is an expected error."""
+    """This function checks that a non-numeric ``--max-items`` is an expected error."""
     with pytest.raises(SystemExit):
         main(["search", "x", "--max-items", "many"])
     assert "--max-items must be a whole number" in capsys.readouterr().err
 
 
 def test_bad_rate_exits_1(capsys):
-    """A rate above the published limit is refused."""
+    """This function checks that a rate above the published limit is refused."""
     with pytest.raises(SystemExit):
         main(["--requests-per-second", "10", "search", "x"])
     assert "exceeds the provider's limit" in capsys.readouterr().err
@@ -255,7 +260,7 @@ def test_bad_rate_exits_1(capsys):
 
 @responses.activate
 def test_log_options(tmp_path):
-    """``--log-level`` and ``--log-file`` configure the package logger."""
+    """This function checks that ``--log-level`` and ``--log-file`` configure the package logger."""
     add_json("/textsearch", "textsearch_bportugal")
     log_file = tmp_path / "arquivo.log"
     main(["--log-level", "info", "--log-file", str(log_file), "search", "banco"])
@@ -267,7 +272,7 @@ def test_log_options(tmp_path):
 
 @responses.activate
 def test_console_script_returns_none(monkeypatch, capsys):
-    """``cli()`` prints the output and returns None, so the exit status is 0."""
+    """This function checks that ``cli()`` prints the output and returns None, so the exit status is 0."""
     add_json("/textsearch", "textsearch_bportugal")
     monkeypatch.setattr("sys.argv", ["arquivo", "search", "banco"])
     assert cli() is None
@@ -276,7 +281,7 @@ def test_console_script_returns_none(monkeypatch, capsys):
 
 
 def test_pipes_are_utf8(monkeypatch, tmp_path):
-    """Piped (non-console) output is switched to UTF-8."""
+    """This function checks that piped (non-console) output is switched to UTF-8."""
     with (tmp_path / "out.txt").open("w", encoding="cp1252") as piped:
         monkeypatch.setattr("sys.__stdout__", piped)
         monkeypatch.setattr("sys.__stderr__", None)
