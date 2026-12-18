@@ -1,8 +1,8 @@
-"""Sphinx configuration for the arquivo-client documentation site."""
+"""This module holds the Sphinx configuration for the arquivo-client documentation site."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from importlib import metadata
+from importlib import metadata  # For reading the installed package version
 
 project = "arquivo-client"
 author = "Hugo Morão"

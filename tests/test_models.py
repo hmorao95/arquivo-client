@@ -1,12 +1,16 @@
-"""Tests for the timestamp helpers and :class:`arquivo.ArchivedPage`."""
+"""This module tests the timestamp helpers and :class:`arquivo.ArchivedPage`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
+import datetime as dt  # For date arguments
 
-import pytest
+import pytest  # For parametrised cases and raises
 
-from arquivo import ArchivedPage, api_timestamp, parse_timestamp
+from arquivo import (
+    ArchivedPage,  # For the page model under test
+    api_timestamp,  # For the timestamp formatter under test
+    parse_timestamp,  # For the timestamp parser under test
+)
 
 
 @pytest.mark.parametrize(
@@ -30,7 +34,7 @@ from arquivo import ArchivedPage, api_timestamp, parse_timestamp
     ],
 )
 def test_api_timestamp(value, expected):
-    """Dates and prefixes become digits-only timestamps (UTC)."""
+    """This function checks that dates and prefixes become digits-only timestamps (UTC)."""
     assert api_timestamp(value) == expected
 
 
@@ -39,13 +43,13 @@ def test_api_timestamp(value, expected):
     ["", "abc", "200", "2000051", "200005112030011", "2000-13", "20000230", True],
 )
 def test_api_timestamp_rejects(value):
-    """Anything that is not a timestamp prefix is refused."""
+    """This function checks that anything that is not a timestamp prefix is refused."""
     with pytest.raises(ValueError, match="timestamp"):
         api_timestamp(value)
 
 
 def test_parse_timestamp():
-    """A 14-digit timestamp reads as an aware UTC datetime."""
+    """This function checks that a 14-digit timestamp reads as an aware UTC datetime."""
     assert parse_timestamp("20000511203001") == dt.datetime(
         2000, 5, 11, 20, 30, 1, tzinfo=dt.UTC
     )
@@ -54,7 +58,7 @@ def test_parse_timestamp():
 
 
 def _page(content: bytes, content_type: str | None = None, timestamp="20000511203001"):
-    """Build a page with the given body."""
+    """This function builds a page with the given body."""
     return ArchivedPage(
         url="https://bportugal.pt/",
         requested_timestamp=timestamp,
@@ -68,20 +72,20 @@ def _page(content: bytes, content_type: str | None = None, timestamp="2000051120
 
 
 def test_page_without_charset_is_utf8():
-    """With no charset named, the body is read as UTF-8."""
+    """This function checks that with no charset named, the body is read as UTF-8."""
     page = _page("Página".encode())
     assert page.encoding is None
     assert page.text == "Página"
 
 
 def test_page_unknown_charset_falls_back():
-    """An unknown charset name falls back to UTF-8."""
+    """This function checks that an unknown charset name falls back to UTF-8."""
     page = _page("Página".encode(), "text/html; charset=klingon")
     assert page.text == "Página"
 
 
 def test_capture_time_to_the_precision_given():
-    """A shortened timestamp is read to its precision; junk gives None."""
+    """This function checks that a shortened timestamp is read to its precision; junk gives None."""
     assert _page(b"", timestamp="200101182100").captured_at == dt.datetime(
         2001, 1, 18, 21, 0, tzinfo=dt.UTC
     )
@@ -91,5 +95,5 @@ def test_capture_time_to_the_precision_given():
 
 @pytest.mark.parametrize("header", [None, "", "not a date"])
 def test_memento_datetime_unreadable(header):
-    """A missing or unreadable Memento-Datetime is None."""
+    """This function checks that a missing or unreadable Memento-Datetime is None."""
     assert ArchivedPage.parse_memento_datetime(header) is None

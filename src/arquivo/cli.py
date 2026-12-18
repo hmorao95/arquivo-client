@@ -1,4 +1,5 @@
-"""Command-line interface for the :mod:`arquivo` package, powered by python-fire.
+"""
+This module provides the command-line interface for the :mod:`arquivo` package, powered by python-fire.
 
 `Fire <https://github.com/google/python-fire>`_ turns the :class:`ArquivoCLI`
 class into a CLI: each public method becomes a subcommand and its parameters
@@ -26,23 +27,30 @@ Examples:
         arquivo page https://bportugal.pt/ 20000511203001 --out page.html
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import sys
-from pathlib import Path
-from typing import Any
+import io  # For telling redirected text streams
+import sys  # For the standard streams
+from pathlib import Path  # For the output file paths
+from typing import Any  # For loose flag values
 
-import requests
-from wrapkit.cli import resolve_out, run, set_parse_fns
-from wrapkit.log import configure_logging, package_logger
+import requests  # For catching request errors as expected failures
+from wrapkit.cli import (
+    resolve_out,  # For resolving output paths
+    run,  # For the shared Fire runner
+    set_parse_fns,  # For keeping text arguments as text
+)
+from wrapkit.log import (
+    configure_logging,  # For the CLI's logging set-up
+    package_logger,  # For the package logger
+)
 
 from arquivo.client import (
-    DEFAULT_MAX_RESULTS,
-    DEFAULT_REQUESTS_PER_SECOND,
-    ArquivoClient,
+    DEFAULT_MAX_RESULTS,  # For the default result count
+    DEFAULT_REQUESTS_PER_SECOND,  # For the default request rate
+    ArquivoClient,  # For the client the commands build
 )
-from arquivo.exceptions import ArquivoError
+from arquivo.exceptions import ArquivoError  # For the package's errors
 
 # The package logger (the client logs to it); the CLI attaches its handlers here.
 _log = package_logger("arquivo")
@@ -75,7 +83,8 @@ _TEXT_PARAMS = (
 
 
 def _number(value: Any, flag: str) -> int:
-    """Validate a whole-number flag.
+    """
+    This function validates a whole-number flag.
 
     Args:
         value: What Fire parsed.
@@ -94,7 +103,8 @@ def _number(value: Any, flag: str) -> int:
 
 
 def _options(**values: Any) -> dict[str, Any]:
-    """Keep only the options that were given.
+    """
+    This function keeps only the options that were given.
 
     Args:
         **values: Option name to value (``None`` when not given).
@@ -106,7 +116,7 @@ def _options(**values: Any) -> dict[str, Any]:
 
 
 class ArquivoCLI:
-    """Search and read Arquivo.pt, the Portuguese web archive, from the command line."""
+    """This class searches and reads Arquivo.pt, the Portuguese web archive, from the command line."""
 
     def __init__(
         self,
@@ -114,7 +124,8 @@ class ArquivoCLI:
         log_file: str | None = None,
         requests_per_second: float | None = DEFAULT_REQUESTS_PER_SECOND,
     ) -> None:
-        """Capture options shared by every subcommand and set up logging.
+        """
+        This method captures options shared by every subcommand and sets up logging.
 
         Args:
             log_level: Console log threshold: ``DEBUG``, ``INFO``, ``WARNING``
@@ -131,7 +142,8 @@ class ArquivoCLI:
         self._requests_per_second = requests_per_second
 
     def _client(self) -> ArquivoClient:
-        """Build a client configured with the shared options.
+        """
+        This method builds a client configured with the shared options.
 
         Returns:
             A new :class:`ArquivoClient`.
@@ -140,7 +152,8 @@ class ArquivoCLI:
 
     @staticmethod
     def _emit(frame: Any, out: str | None) -> str:
-        """Return a frame as CSV text, or write it to ``out``.
+        """
+        This method returns a frame as CSV text, or writes it to ``out``.
 
         Args:
             frame: The result frame.
@@ -170,7 +183,8 @@ class ArquivoCLI:
         max_results: int = DEFAULT_MAX_RESULTS,
         out: str | None = None,
     ) -> str:
-        """Search the full text of the archive.
+        """
+        This method searches the full text of the archive.
 
         Args:
             query: The search terms (quote a phrase: ``'"banco de portugal"'``).
@@ -221,7 +235,8 @@ class ArquivoCLI:
         collapse_time: int | None = None,
         out: str | None = None,
     ) -> str:
-        """List the captures of a URL (CDX index).
+        """
+        This method lists the captures of a URL (CDX index).
 
         Args:
             url: The URL, or a prefix, host or domain with ``--match-type``.
@@ -269,7 +284,8 @@ class ArquivoCLI:
         unsafe: bool = False,
         out: str | None = None,
     ) -> str:
-        """Search the archived images.
+        """
+        This method searches the archived images.
 
         Args:
             query: The search terms.
@@ -308,7 +324,8 @@ class ArquivoCLI:
         return self._emit(frame, out)
 
     def metadata(self, url: str, timestamp: str, out: str | None = None) -> str:
-        """Show the metadata of one capture.
+        """
+        This method shows the metadata of one capture.
 
         Args:
             url: The archived URL.
@@ -323,7 +340,8 @@ class ArquivoCLI:
         return self._emit(frame, out)
 
     def text(self, url: str, timestamp: str, out: str | None = None) -> str:
-        """Show the text Arquivo.pt extracted from one capture.
+        """
+        This method shows the text Arquivo.pt extracted from one capture.
 
         Args:
             url: The archived URL.
@@ -344,7 +362,8 @@ class ArquivoCLI:
     def page(
         self, url: str, timestamp: str, out: str | None = None, replay: bool = False
     ) -> str:
-        """Fetch an archived page (the closest capture to ``timestamp``).
+        """
+        This method fetches an archived page (the closest capture to ``timestamp``).
 
         Args:
             url: The archived URL.
@@ -373,7 +392,8 @@ set_parse_fns(ArquivoCLI, dict.fromkeys(_TEXT_PARAMS, str))
 
 
 def main(argv: list[str] | None = None) -> Any:
-    """Entry point for the ``arquivo`` console script.
+    """
+    This function is the entry point for the ``arquivo`` console script.
 
     Args:
         argv: Optional argument list; defaults to ``sys.argv`` when ``None``.
@@ -398,7 +418,8 @@ def main(argv: list[str] | None = None) -> Any:
 
 
 def _utf8_pipes() -> None:
-    """Write UTF-8 to stdout and stderr when they are pipes or files.
+    """
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so Portuguese text piped to another program or redirected to a
@@ -413,7 +434,8 @@ def _utf8_pipes() -> None:
 
 
 def cli() -> None:
-    """Run the ``arquivo`` console script (and ``python -m arquivo``).
+    """
+    This function runs the ``arquivo`` console script (and ``python -m arquivo``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``, which would print a command's output a second time, to

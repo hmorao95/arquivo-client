@@ -1,42 +1,42 @@
-"""Tests for :class:`arquivo.ArquivoClient`, on recorded answers."""
+"""This module tests :class:`arquivo.ArquivoClient`, on recorded answers."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import datetime as dt
-import logging
-from operator import itemgetter
+import datetime as dt  # For date arguments
+import logging  # For capturing DEBUG log lines
+from operator import itemgetter  # For the paging test's result keys
 
-import pandas as pd
-import polars as pl
-import pytest
-import requests
-import responses
-from wrapkit.http import RateLimitError
+import pandas as pd  # For expected timestamps and frames
+import polars as pl  # For checking polars results
+import pytest  # For raises and parametrised cases
+import requests  # For caller-supplied sessions
+import responses  # For mocking the HTTP API
+from wrapkit.http import RateLimitError  # For checking refused rates
 
 from arquivo import (
-    ArquivoClient,
-    ArquivoHTTPError,
-    ArquivoNotFoundError,
-    ArquivoRateLimitError,
-    ArquivoResponseError,
+    ArquivoClient,  # For the client under test
+    ArquivoHTTPError,  # For checking HTTP errors
+    ArquivoNotFoundError,  # For checking not-found errors
+    ArquivoRateLimitError,  # For checking HTTP 429 errors
+    ArquivoResponseError,  # For checking malformed answers
 )
 from arquivo.client import (
-    CDX_COLUMNS,
-    MAX_RESULTS_CAP,
-    RATE_LIMIT,
-    SEARCH_COLUMNS,
-    _paginate,
+    CDX_COLUMNS,  # For the CDX columns
+    MAX_RESULTS_CAP,  # For the result cap
+    RATE_LIMIT,  # For checking the published limit
+    SEARCH_COLUMNS,  # For the search columns
+    _paginate,  # For the pager under test
 )
 from tests.conftest import (
-    BASE,
-    BP_STAMP,
-    BP_URL,
-    add_body,
-    add_json,
-    load,
-    raw,
-    sent_params,
-    sent_url,
+    BASE,  # For the mocked base URL
+    BP_STAMP,  # For the recorded capture's timestamp
+    BP_URL,  # For the recorded capture's URL
+    add_body,  # For registering non-JSON answers
+    add_json,  # For registering JSON answers
+    load,  # For recorded JSON answers
+    raw,  # For recorded answer bytes
+    sent_params,  # For the query of a recorded request
+    sent_url,  # For the URL of a recorded request
 )
 
 # The exact query of the recorded full-text search.
@@ -51,7 +51,7 @@ SEARCH_QUERY = {
 
 
 def _search(client, **kwargs):
-    """Run the recorded search with extra keyword arguments."""
+    """This function runs the recorded search with extra keyword arguments."""
     return client.search(
         "banco de portugal",
         max_items=2,
@@ -66,19 +66,19 @@ def _search(client, **kwargs):
 
 
 def test_rate_limit_is_published_limit():
-    """The ceiling is 250 requests per minute, with its source."""
+    """This function checks that the ceiling is 250 requests per minute, with its source."""
     assert RATE_LIMIT.per_minute == 250
     assert "pwa-technologies/wiki/APIs" in RATE_LIMIT.source
 
 
 def test_faster_than_limit_is_refused():
-    """Asking for more than 250 per minute raises."""
+    """This function checks that asking for more than 250 per minute raises."""
     with pytest.raises(RateLimitError):
         ArquivoClient(requests_per_second=5)
 
 
 def test_owned_session_is_closed():
-    """A client closes the session it created, not one it was given."""
+    """This function checks that a client closes the session it created, not one it was given."""
     session = requests.Session()
     with ArquivoClient(session=session, base_url=f"{BASE}/") as client:
         assert client.base_url == BASE
@@ -89,7 +89,7 @@ def test_owned_session_is_closed():
 
 @responses.activate
 def test_user_agent_names_the_package(client):
-    """Requests carry the package's User-Agent."""
+    """This function checks that requests carry the package's User-Agent."""
     add_json("/textsearch", "textsearch_bportugal")
     _search(client)
     agent = responses.calls[0].request.headers["User-Agent"]
@@ -98,7 +98,7 @@ def test_user_agent_names_the_package(client):
 
 @responses.activate
 def test_a_callers_session_gets_the_user_agent():
-    """The client's User-Agent replaces a caller's session's own."""
+    """This function checks that the client's User-Agent replaces a caller's session's own."""
     add_json("/textsearch", "textsearch_bportugal")
     session = requests.Session()
     session.headers["User-Agent"] = "someone-else/1.0"
@@ -112,7 +112,7 @@ def test_a_callers_session_gets_the_user_agent():
 
 @responses.activate
 def test_timeout_pair_and_number(monkeypatch):
-    """A (connect, read) pair and a single number reach requests as given."""
+    """This function checks that a (connect, read) pair and a single number reach requests as given."""
     add_json("/textsearch", "textsearch_bportugal")
     sent = []
     real = requests.Session.request
@@ -135,7 +135,7 @@ def test_timeout_pair_and_number(monkeypatch):
 
 
 def test_repr_shows_the_timeouts():
-    """``repr`` names the client's timeouts."""
+    """This function checks that ``repr`` names the client's timeouts."""
     assert repr(ArquivoClient()) == (
         "ArquivoClient(timeout=120.0, connect_timeout=10.0)"
     )
@@ -143,7 +143,7 @@ def test_repr_shows_the_timeouts():
 
 
 def test_throttle_is_shared_per_host():
-    """The throttle key is the base URL's host and port."""
+    """This function checks that the throttle key is the base URL's host and port."""
     assert ArquivoClient()._throttle_key() == "arquivo.pt"
     local = ArquivoClient(base_url="http://localhost:8080/")
     assert local._throttle_key() == "localhost:8080"
@@ -151,7 +151,7 @@ def test_throttle_is_shared_per_host():
 
 @responses.activate
 def test_request_line_is_logged(client, caplog):
-    """Each request is logged at DEBUG with its path and URL-encoded query."""
+    """This function checks that each request is logged at DEBUG with its path and URL-encoded query."""
     add_json("/textsearch", "textsearch_bportugal")
     with caplog.at_level(logging.DEBUG, logger="arquivo"):
         client.search("banco de portugal", max_items=5)
@@ -163,7 +163,7 @@ def test_request_line_is_logged(client, caplog):
 
 @responses.activate
 def test_search_frame(client):
-    """The search frame parses tstamp and keeps the raw fields."""
+    """This function checks that the search frame parses tstamp and keeps the raw fields."""
     add_json("/textsearch", "textsearch_bportugal", params=SEARCH_QUERY)
     frame = _search(client)
 
@@ -180,7 +180,7 @@ def test_search_frame(client):
 
 @responses.activate
 def test_search_filters_are_sent(client):
-    """Every filter becomes its documented parameter."""
+    """This function checks that every filter becomes its documented parameter."""
     add_json("/textsearch", "textsearch_bportugal")
     client.search(
         "euro",
@@ -219,7 +219,7 @@ def test_search_filters_are_sent(client):
 
 @responses.activate
 def test_search_with_fields_keeps_only_those(client):
-    """With ``fields``, the frame has only the fields sent."""
+    """This function checks that with ``fields``, the frame has only the fields sent."""
     payload = load("textsearch_bportugal")
     payload["response_items"] = [
         {"title": i["title"], "tstamp": i["tstamp"]} for i in payload["response_items"]
@@ -231,7 +231,7 @@ def test_search_with_fields_keeps_only_those(client):
 
 @responses.activate
 def test_search_empty(client):
-    """No results give an empty frame with the known columns."""
+    """This function checks that no results give an empty frame with the known columns."""
     add_json("/textsearch", {"response_items": [], "estimated_nr_results": 0})
     frame = client.search("zzzzqqq")
     assert frame.empty
@@ -240,7 +240,7 @@ def test_search_empty(client):
 
 @responses.activate
 def test_search_as_polars(client):
-    """``as_polars=True`` returns polars."""
+    """This function checks that ``as_polars=True`` returns polars."""
     add_json("/textsearch", "textsearch_bportugal")
     frame = _search(client, as_polars=True)
     assert isinstance(frame, pl.DataFrame)
@@ -259,20 +259,20 @@ def test_search_as_polars(client):
     ],
 )
 def test_search_validation(client, kwargs, message):
-    """Bad arguments fail before any request."""
+    """This function checks that bad arguments fail before any request."""
     with pytest.raises(ValueError, match=message):
         client.search("x", **kwargs)
 
 
 def test_search_needs_a_query(client):
-    """An empty query is refused."""
+    """This function checks that an empty query is refused."""
     with pytest.raises(ValueError, match="query"):
         client.search("  ")
 
 
 @responses.activate
 def test_search_all_pages_skips_repeats(client):
-    """Paging follows offsets and skips results the pages repeat."""
+    """This function checks that paging follows offsets and skips results the pages repeat."""
     first = load("textsearch_bportugal")
     second = load("textsearch_bportugal")
     # The second page repeats the third result of the first, then a new one.
@@ -292,7 +292,7 @@ def test_search_all_pages_skips_repeats(client):
 
 @responses.activate
 def test_search_all_pages_stops_at_max_results(client):
-    """``max_results`` stops paging mid-page."""
+    """This function checks that ``max_results`` stops paging mid-page."""
     add_json("/textsearch", "textsearch_bportugal")
     frame = _search(client, all_pages=True, max_results=2)
     assert len(frame) == 2
@@ -300,13 +300,13 @@ def test_search_all_pages_stops_at_max_results(client):
 
 
 def test_max_results_is_capped(client):
-    """``max_results`` above the hard cap is refused."""
+    """This function checks that ``max_results`` above the hard cap is refused."""
     with pytest.raises(ValueError, match="max_results"):
         list(client.iter_search("x", max_results=MAX_RESULTS_CAP + 1))
 
 
 def test_paginate_stops_on_empty_and_stale_pages():
-    """Paging ends on an empty page and on a page with nothing new."""
+    """This function checks that paging ends on an empty page and on a page with nothing new."""
     pages = {0: ([{"k": 1}], True), 1: ([], True)}
     got = list(_paginate(lambda size, start: pages[start], 1, 10, 0, itemgetter("k")))
     assert got == [{"k": 1}]
@@ -318,7 +318,7 @@ def test_paginate_stops_on_empty_and_stale_pages():
 
 @responses.activate
 def test_search_page_returns_raw_answer(client):
-    """``search_page`` returns the decoded answer."""
+    """This function checks that ``search_page`` returns the decoded answer."""
     add_json("/textsearch", "textsearch_bportugal")
     payload = client.search_page("banco de portugal", max_items=2)
     assert payload["estimated_nr_results"] == 11050
@@ -330,7 +330,7 @@ def test_search_page_returns_raw_answer(client):
 
 @responses.activate
 def test_metadata(client):
-    """Metadata is a one-row frame with typed integer fields."""
+    """This function checks that metadata is a one-row frame with typed integer fields."""
     add_json(
         "/textsearch",
         "metadata_bportugal",
@@ -349,14 +349,14 @@ def test_metadata(client):
 
 @responses.activate
 def test_metadata_as_polars(client):
-    """Metadata can come as polars."""
+    """This function checks that metadata can come as polars."""
     add_json("/textsearch", "metadata_bportugal")
     assert client.metadata(BP_URL, BP_STAMP, as_polars=True).height == 1
 
 
 @responses.activate
 def test_metadata_missing(client):
-    """No capture at that timestamp (an empty 200 answer) is not found."""
+    """This function checks that no capture at that timestamp (an empty 200 answer) is not found."""
     add_json("/textsearch", "metadata_missing")
     with pytest.raises(ArquivoNotFoundError, match="exact 14-digit"):
         client.metadata(BP_URL, "19000101000000")
@@ -367,7 +367,7 @@ def test_metadata_missing(client):
 
 @responses.activate
 def test_history(client):
-    """CDX lines become a typed frame."""
+    """This function checks that CDX lines become a typed frame."""
     add_body(
         "/wayback/cdx",
         raw("cdx_bportugal.jsonl"),
@@ -386,7 +386,7 @@ def test_history(client):
 
 @responses.activate
 def test_history_options_are_sent(client):
-    """CDX options map to their parameters; filters repeat."""
+    """This function checks that CDX options map to their parameters; filters repeat."""
     add_body("/wayback/cdx", "", content_type="text/x-ndjson")
     client.history(
         "bportugal.pt",
@@ -407,7 +407,7 @@ def test_history_options_are_sent(client):
 
 @responses.activate
 def test_history_single_filter_and_polars(client):
-    """One filter as text, and polars output."""
+    """This function checks one filter given as text, and polars output."""
     add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
     frame = client.history("bportugal.pt", filters="status:200", as_polars=True)
     assert isinstance(frame, pl.DataFrame)
@@ -416,7 +416,7 @@ def test_history_single_filter_and_polars(client):
 
 @responses.activate
 def test_history_empty(client):
-    """No captures (an empty 200 body) give an empty frame."""
+    """This function checks that no captures (an empty 200 body) give an empty frame."""
     add_body("/wayback/cdx", "", content_type="text/x-ndjson")
     frame = client.history("no-such-host.pt")
     assert frame.empty
@@ -425,7 +425,7 @@ def test_history_empty(client):
 
 @responses.activate
 def test_history_revisit_status_is_missing(client):
-    """A non-numeric status (``-``, revisit records) becomes <NA>."""
+    """This function checks that a non-numeric status (``-``, revisit records) becomes <NA>."""
     line = raw("cdx_bportugal.jsonl").decode().splitlines()[0]
     revisit = line.replace('"status": "200"', '"status": "-"')
     add_body("/wayback/cdx", revisit, content_type="text/x-ndjson")
@@ -435,7 +435,7 @@ def test_history_revisit_status_is_missing(client):
 
 @responses.activate
 def test_history_skips_blank_lines(client):
-    """Blank lines between records are ignored."""
+    """This function checks that blank lines between records are ignored."""
     body = raw("cdx_bportugal.jsonl").decode().replace("\n", "\n\n")
     add_body("/wayback/cdx", body, content_type="text/x-ndjson")
     assert len(client.history("bportugal.pt")) == 3
@@ -444,7 +444,7 @@ def test_history_skips_blank_lines(client):
 @pytest.mark.parametrize("body", ["not json\n", "[1, 2]\n"])
 @responses.activate
 def test_history_bad_lines(client, body):
-    """A line that is not a JSON object raises."""
+    """This function checks that a line that is not a JSON object raises."""
     add_body("/wayback/cdx", body, content_type="text/x-ndjson")
     with pytest.raises(ArquivoResponseError, match="CDX"):
         client.history("bportugal.pt")
@@ -452,7 +452,7 @@ def test_history_bad_lines(client, body):
 
 @pytest.mark.parametrize("limit", [0, 100_001])
 def test_history_limit_range(client, limit):
-    """``limit`` must be between 1 and 100,000."""
+    """This function checks that ``limit`` must be between 1 and 100,000."""
     with pytest.raises(ValueError, match="limit"):
         client.history("bportugal.pt", limit=limit)
 
@@ -462,7 +462,7 @@ def test_history_limit_range(client, limit):
 
 @responses.activate
 def test_images(client):
-    """Image results parse both timestamps and join list fields."""
+    """This function checks that image results parse both timestamps and join list fields."""
     add_json(
         "/imagesearch",
         "imagesearch_lisboa",
@@ -485,7 +485,7 @@ def test_images(client):
 
 @responses.activate
 def test_images_filters_are_sent(client):
-    """Image filters map to their parameters."""
+    """This function checks that image filters map to their parameters."""
     add_json("/imagesearch", "imagesearch_lisboa")
     client.images(
         "lisboa",
@@ -513,7 +513,7 @@ def test_images_filters_are_sent(client):
 
 @responses.activate
 def test_images_safe_search_on(client):
-    """``safe_search=True`` sends ``on``."""
+    """This function checks that ``safe_search=True`` sends ``on``."""
     add_json("/imagesearch", "imagesearch_lisboa")
     client.images("lisboa", safe_search=True)
     assert sent_params(0)["safeSearch"] == "on"
@@ -521,7 +521,7 @@ def test_images_safe_search_on(client):
 
 @responses.activate
 def test_images_all_pages_and_polars(client):
-    """Image paging stops when there is no next page."""
+    """This function checks that image paging stops when there is no next page."""
     first = load("imagesearch_lisboa")
     second = load("imagesearch_lisboa")
     second["responseItems"] = second["responseItems"][:1]
@@ -538,7 +538,7 @@ def test_images_all_pages_and_polars(client):
 
 
 def test_images_validation(client):
-    """Image search refuses more than 200 per page and an empty query."""
+    """This function checks that image search refuses more than 200 per page and an empty query."""
     with pytest.raises(ValueError, match="max_items"):
         client.images("lisboa", max_items=201)
     with pytest.raises(ValueError, match="query"):
@@ -547,7 +547,7 @@ def test_images_validation(client):
 
 @responses.activate
 def test_images_empty(client):
-    """No images give an empty frame."""
+    """This function checks that no images give an empty frame."""
     add_json("/imagesearch", {"responseItems": [], "totalItems": 0})
     assert client.images("zzzzqqq").empty
 
@@ -557,7 +557,7 @@ def test_images_empty(client):
 
 @responses.activate
 def test_page_original_follows_redirect(client):
-    """A partial timestamp is redirected to the closest capture."""
+    """This function checks that a partial timestamp is redirected to the closest capture."""
     archived = f"{BASE}/noFrame/replay/{BP_STAMP}id_/http://www.bportugal.pt:80/"
     responses.add(
         responses.GET,
@@ -586,7 +586,7 @@ def test_page_original_follows_redirect(client):
 
 @responses.activate
 def test_page_replay_and_save(client, tmp_path):
-    """``original=False`` asks for the replay; ``save`` writes the bytes."""
+    """This function checks that ``original=False`` asks for the replay; ``save`` writes the bytes."""
     add_body(
         f"/noFrame/replay/{BP_STAMP}/{BP_URL}",
         "<html>ok</html>",
@@ -601,7 +601,7 @@ def test_page_replay_and_save(client, tmp_path):
 
 @responses.activate
 def test_page_redirected_elsewhere(client):
-    """A final URL outside the replay path keeps the requested capture."""
+    """This function checks that a final URL outside the replay path keeps the requested capture."""
     responses.add(
         responses.GET,
         f"{BASE}/noFrame/replay/{BP_STAMP}id_/{BP_URL}",
@@ -615,7 +615,7 @@ def test_page_redirected_elsewhere(client):
 
 @responses.activate
 def test_page_not_found_html(client):
-    """A replay 404 is an HTML page; its text becomes the detail."""
+    """This function checks that a replay 404 is an HTML page; its text becomes the detail."""
     add_body(
         f"/noFrame/replay/{BP_STAMP}id_/{BP_URL}",
         "<html><body><h1>Not found</h1><p>Resource not in archive</p></body></html>",
@@ -628,7 +628,7 @@ def test_page_not_found_html(client):
 
 @responses.activate
 def test_extracted_text(client):
-    """Extracted text is returned as UTF-8 text."""
+    """This function checks that extracted text is returned as UTF-8 text."""
     add_body(
         "/textextracted",
         raw("textextracted_bportugal.txt"),
@@ -641,7 +641,7 @@ def test_extracted_text(client):
 
 @responses.activate
 def test_extracted_text_missing(client):
-    """A missing capture raises not found, with the service's message."""
+    """This function checks that a missing capture raises not found, with the service's message."""
     add_json("/textextracted", "error_404", status=404)
     with pytest.raises(ArquivoNotFoundError, match="Resource ID doesn't exist") as info:
         client.extracted_text("https://no-such-host-arquivo-client.pt/", BP_STAMP)
@@ -654,7 +654,7 @@ def test_extracted_text_missing(client):
 
 @responses.activate
 def test_bad_request(client):
-    """A 400 raises ArquivoHTTPError with the service's message."""
+    """This function checks that a 400 raises ArquivoHTTPError with the service's message."""
     add_json("/textsearch", "error_400", status=400)
     with pytest.raises(ArquivoHTTPError, match=r"\[400\]: Invalid API Request"):
         client.search("x")
@@ -662,7 +662,7 @@ def test_bad_request(client):
 
 @responses.activate
 def test_rate_limited_is_not_retried(client):
-    """HTTP 429 raises at once, with a warning about blocking."""
+    """This function checks that HTTP 429 raises at once, with a warning about blocking."""
     responses.add(responses.GET, f"{BASE}/textsearch", status=429, body="")
     with pytest.raises(ArquivoRateLimitError, match="permanently blocks"):
         client.search("x")
@@ -671,7 +671,7 @@ def test_rate_limited_is_not_retried(client):
 
 @responses.activate
 def test_server_errors_are_retried(client, sleeps):
-    """A 503 is retried, then the answer is used."""
+    """This function checks that a 503 is retried, then the answer is used."""
     responses.add(responses.GET, f"{BASE}/textsearch", status=503, body="busy")
     add_json("/textsearch", "textsearch_bportugal")
     frame = _search(client)
@@ -681,7 +681,7 @@ def test_server_errors_are_retried(client, sleeps):
 
 @responses.activate
 def test_server_error_after_retries(client):
-    """Persistent 500s end in ArquivoHTTPError."""
+    """This function checks that persistent 500s end in ArquivoHTTPError."""
     responses.add(
         responses.GET, f"{BASE}/wayback/cdx", status=500, body="<h1>oops</h1>"
     )
@@ -692,7 +692,7 @@ def test_server_error_after_retries(client):
 
 @responses.activate
 def test_requests_are_throttled(client, sleeps):
-    """Back-to-back requests are spaced by the default rate (1 per second)."""
+    """This function checks that back-to-back requests are spaced by the default rate (1 per second)."""
     add_json("/textsearch", "textsearch_bportugal")
     _search(client)
     _search(client)
@@ -706,7 +706,7 @@ def test_requests_are_throttled(client, sleeps):
 )
 @responses.activate
 def test_bad_json(client, body, message):
-    """A success body that is not a JSON object raises."""
+    """This function checks that a success body that is not a JSON object raises."""
     add_body("/textsearch", body, content_type="application/json")
     with pytest.raises(ArquivoResponseError, match=message):
         client.search("x")
@@ -714,7 +714,7 @@ def test_bad_json(client, body, message):
 
 @responses.activate
 def test_items_not_a_list(client):
-    """Result items that are not a list of objects raise."""
+    """This function checks that result items that are not a list of objects raise."""
     add_json("/textsearch", {"response_items": "nope"})
     with pytest.raises(ArquivoResponseError, match="response_items"):
         client.search("x")
@@ -725,7 +725,7 @@ def test_items_not_a_list(client):
 
 @responses.activate
 def test_writers(client, tmp_path):
-    """Frames go to CSV, Excel and Parquet through wrapkit."""
+    """This function checks that frames go to CSV, Excel and Parquet through wrapkit."""
     add_json("/textsearch", "textsearch_bportugal")
     frame = _search(client)
     csv = ArquivoClient.to_csv(frame, tmp_path / "r.csv")
