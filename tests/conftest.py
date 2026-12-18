@@ -11,15 +11,12 @@ from __future__ import annotations
 import copy
 import json
 import logging
-import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 import responses
-import wrapkit.http
 from responses import matchers
 
 from arquivo import ArquivoClient
@@ -27,6 +24,9 @@ from arquivo.cli import _CLI_HANDLER_FLAG
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+# wrapkit's fixtures: fresh throttles and recorded sleeps.
+pytest_plugins = ["wrapkit.testing"]
 
 # Root URL every mocked ``responses`` route is registered against.
 BASE = "https://arquivo.pt"
@@ -168,22 +168,20 @@ def _reset_package_logger() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def sleeps(wrapkit_fresh_throttles: None, wrapkit_sleeps: list[float]) -> list[float]:
     """Record wrapkit's throttle and retry sleeps instead of sleeping.
 
     The throttle's request history is shared per host across clients, so it
     is also cleared, letting each test start with a fresh budget.
 
+    Args:
+        wrapkit_fresh_throttles: Clears the shared throttle state.
+        wrapkit_sleeps: wrapkit's recorded sleeps.
+
     Returns:
         The seconds each sleep asked for, in order.
     """
-    recorded: list[float] = []
-    fake_time = SimpleNamespace(
-        sleep=recorded.append, monotonic=time.monotonic, time=time.time
-    )
-    monkeypatch.setattr(wrapkit.http, "time", fake_time)
-    monkeypatch.setattr(wrapkit.http, "_SHARED", {})
-    return recorded
+    return wrapkit_sleeps
 
 
 @pytest.fixture(autouse=True)

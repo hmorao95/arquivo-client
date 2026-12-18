@@ -29,8 +29,8 @@ Layout:
     point (`arquivo = "arquivo.cli:cli"`), which writes UTF-8 to pipes and
     returns `None` so a successful command exits 0).
   - `__main__.py`: only imports `cli` and runs it, for `python -m arquivo`.
-  - `__init__.py`: re-exports the public API and defines `__version__` (the
-    client imports it lazily for its User-Agent); `py.typed` marks it typed.
+  - `__init__.py`: re-exports the public API and defines `__version__`;
+    `py.typed` marks it typed.
 - `tests/`: network-mocked pytest suite; `tests/fixtures/` holds real answers
   recorded on 2026-12-11 with all archived content replaced by made-up text
   (two files made up entirely), credited in
@@ -40,8 +40,9 @@ Layout:
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
 from PyPI (`wrapkit>=0.8,<0.9`): the package logger and CLI logging, the CLI
-runner (`wrapkit.cli.run`), `set_parse_fns` and `resolve_out`, retries and the
-throttle (`wrapkit.http`), the User-Agent, polars conversion and every frame
+runner (`wrapkit.cli.run`), `set_parse_fns` and `resolve_out`, the client base
+class (`wrapkit.client.BaseClient`: the session, User-Agent, timeouts, retries
+and throttle), polars conversion and every frame
 write (`wrapkit.io.write_frame`; write frames only through it). Fix shared
 bugs there, release it to PyPI, then raise the bound here. Do not use
 `wrapkit.cache`: this package has no cache, by the owner's rule.
@@ -117,10 +118,19 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `ArquivoNotFoundError`, 429 `ArquivoRateLimitError`, any other refused
   request `ArquivoHTTPError`, a malformed success answer
   `ArquivoResponseError`. Bad arguments raise `ValueError` before any request.
-- **HTTP**: every request goes through `ArquivoClient._request`: wrapkit's
-  `get_with_retries` with the shared `Throttle` (`RATE_LIMIT`, 250 per
-  minute, default one request per second), the User-Agent, then error mapping.
-  `RETRY_POLICY` retries 5xx and transport errors only; never add 429 to it.
+- **HTTP**: `ArquivoClient` subclasses wrapkit's `BaseClient` and declares
+  its settings as class attributes: `rate_limit` (`RATE_LIMIT`, 250 per
+  minute; the constructor's default rate is one request per second),
+  `retry_policy` (`RETRY_POLICY` retries 5xx and transport errors only; never
+  add 429 to it) and `force_user_agent` (the User-Agent goes on every
+  request, a caller's session too). A `timeout` pair is split into
+  `connect_timeout` and `timeout`. Every request goes through
+  `ArquivoClient._request`, which calls `BaseClient._send`; the hooks keep the
+  rest: `_check` maps error answers to the package's errors,
+  `_throttle_key` shares one throttle per `host[:port]`, and `_announce` logs
+  the URL-encoded query. `response_encoding` is off: each method sets UTF-8
+  where it reads text. Never pass `cache_dir` or `cache=True` to the base
+  class.
 - **Frames**: raw field names are kept as the service sends them (camelCase);
   added columns are snake_case datetimes placed first. Timestamps stay as
   text next to them.
@@ -213,7 +223,8 @@ them. Write for those readers.
   trim it and list it in `tests/fixtures/NOTICE.md`.
 - CLI tests drive `arquivo.cli.main([...])` with an argv list; each test
   runs in a temporary folder, so `outputs/` lands there.
-- The autouse fixtures patch wrapkit's sleeps and reset the shared throttle.
+- The autouse fixtures record wrapkit's sleeps and reset the shared throttle
+  (`wrapkit.testing`'s `wrapkit_sleeps` and `wrapkit_fresh_throttles`).
 - `tests/test_live.py` is marked `live` (deselected by default; run with
   `uv run pytest -m live`, two requests).
 

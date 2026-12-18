@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from operator import itemgetter
 
 import pandas as pd
@@ -93,6 +94,68 @@ def test_user_agent_names_the_package(client):
     _search(client)
     agent = responses.calls[0].request.headers["User-Agent"]
     assert agent.startswith("Mozilla/5.0 (compatible; arquivo-client/")
+
+
+@responses.activate
+def test_a_callers_session_gets_the_user_agent():
+    """The client's User-Agent replaces a caller's session's own."""
+    add_json("/textsearch", "textsearch_bportugal")
+    session = requests.Session()
+    session.headers["User-Agent"] = "someone-else/1.0"
+    with ArquivoClient(session=session) as client:
+        assert client.session is session
+        _search(client)
+    agent = responses.calls[0].request.headers["User-Agent"]
+    assert agent == client.user_agent
+    assert agent.startswith("Mozilla/5.0 (compatible; arquivo-client/")
+
+
+@responses.activate
+def test_timeout_pair_and_number(monkeypatch):
+    """A (connect, read) pair and a single number reach requests as given."""
+    add_json("/textsearch", "textsearch_bportugal")
+    sent = []
+    real = requests.Session.request
+
+    def spy(self, method, url, **kwargs):
+        sent.append(kwargs.get("timeout"))
+        return real(self, method, url, **kwargs)
+
+    monkeypatch.setattr(requests.Session, "request", spy)
+    default = ArquivoClient()
+    assert (default.connect_timeout, default.timeout) == (10.0, 120.0)
+    _search(default)
+    pair = ArquivoClient(timeout=(3.0, 40.0))
+    assert (pair.connect_timeout, pair.timeout) == (3.0, 40.0)
+    _search(pair)
+    single = ArquivoClient(timeout=25.0)
+    assert (single.connect_timeout, single.timeout) == (None, 25.0)
+    _search(single)
+    assert sent == [(10.0, 120.0), (3.0, 40.0), 25.0]
+
+
+def test_repr_shows_the_timeouts():
+    """``repr`` names the client's timeouts."""
+    assert repr(ArquivoClient()) == (
+        "ArquivoClient(timeout=120.0, connect_timeout=10.0)"
+    )
+    assert repr(ArquivoClient(timeout=30)) == "ArquivoClient(timeout=30)"
+
+
+def test_throttle_is_shared_per_host():
+    """The throttle key is the base URL's host and port."""
+    assert ArquivoClient()._throttle_key() == "arquivo.pt"
+    local = ArquivoClient(base_url="http://localhost:8080/")
+    assert local._throttle_key() == "localhost:8080"
+
+
+@responses.activate
+def test_request_line_is_logged(client, caplog):
+    """Each request is logged at DEBUG with its path and URL-encoded query."""
+    add_json("/textsearch", "textsearch_bportugal")
+    with caplog.at_level(logging.DEBUG, logger="arquivo"):
+        client.search("banco de portugal", max_items=5)
+    assert "GET /textsearch q=banco+de+portugal&maxItems=5" in caplog.text
 
 
 # -- full-text search ----------------------------------------------------------

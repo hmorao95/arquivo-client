@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
+- `ArquivoClient` is built on wrapkit's `BaseClient`, which now provides the
+  session handling (`close`, `with`), the User-Agent, the timeouts, the
+  retries and the throttle. The constructor and its defaults, methods,
+  return values, exceptions and their messages, log lines and the CLI are
+  unchanged, and there is still no cache. `timeout` still takes one number
+  or a `(connect, read)` pair, and requests get it as before. Small
+  differences:
+  - `client.timeout` holds the read timeout as a number, and a pair's
+    connect timeout is in the new `client.connect_timeout` (`None` for a
+    single number); `timeout` used to hold the value as given;
+  - `repr(client)` shows the timeouts
+    (`ArquivoClient(timeout=120.0, connect_timeout=10.0)`);
+  - the client gains a `session` property and `user_agent` and `retries`
+    attributes;
+  - the User-Agent carries the installed distribution's version rather than
+    `arquivo.__version__` (the same in an installed package);
+  - a transport error (`requests.ConnectionError`, ...) is re-raised as the
+    same type without the original chained to it;
+  - `base_url=""` falls back to `https://arquivo.pt`.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
@@ -27,8 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `exceptions.py`, `models.py`): the Fire CLI (`ArquivoCLI`, `main`, `cli`)
   moved from `__main__.py` to `cli.py`, and `__main__.py` now only runs `cli`;
   the console script now targets `arquivo.cli:cli`. `_version.py` is gone:
-  `__version__` lives in `__init__.py` (the client imports it from there for
-  its User-Agent, and the publish workflow's version check reads it there).
+  `__version__` lives in `__init__.py` (the publish workflow's version check
+  reads it there).
   Public imports from `arquivo` are unchanged.
 
 ### Security

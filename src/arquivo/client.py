@@ -20,17 +20,19 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 from urllib.parse import urlencode, urlsplit
 
 import pandas as pd
 import requests
+from wrapkit.client import BaseClient
 from wrapkit.frames import as_polars as _to_polars
-from wrapkit.http import RateLimit, RetryPolicy, Throttle, get_with_retries, user_agent
+from wrapkit.http import RateLimit, RetryPolicy
 from wrapkit.io import write_frame
 from wrapkit.log import package_logger
 
 from arquivo.exceptions import (
+    ArquivoError,
     ArquivoHTTPError,
     ArquivoNotFoundError,
     ArquivoRateLimitError,
@@ -41,7 +43,7 @@ from arquivo.models import ArchivedPage, api_timestamp
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
-    from typing import Self, Unpack
+    from typing import Unpack
 
     import polars as pl
     from wrapkit.io import FrameFormat
@@ -195,8 +197,12 @@ _REPLAY_PATH = re.compile(r"/noFrame/replay/(\d{4,14})(?:[a-z]{2}_)?/(.+)$")
 _DETAIL_CHARS = 200
 
 
-class ArquivoClient:
+class ArquivoClient(BaseClient):
     """A thin, typed wrapper over the public APIs of Arquivo.pt.
+
+    The session, User-Agent, timeouts, retries and throttle come from
+    :class:`wrapkit.client.BaseClient`. The client keeps no answers: every
+    call asks the service.
 
     Example:
         >>> client = ArquivoClient()
@@ -209,6 +215,20 @@ class ArquivoClient:
             history = client.history("bportugal.pt", to_date=2001)
             page = client.page("bportugal.pt", "20000511203001")
     """
+
+    distribution = "arquivo-client"
+    project_url = "https://github.com/hmorao95/arquivo-client"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = DEFAULT_TIMEOUT[1]
+    rate_limit = RATE_LIMIT
+    retry_policy = RETRY_POLICY
+    logger = _log
+    error_class = ArquivoError
+    # Each method sets UTF-8 where it reads text; an error page keeps the
+    # encoding requests finds for it.
+    response_encoding = None
+    # The client's User-Agent goes on every request, a caller's session too.
+    force_user_agent = True
 
     def __init__(
         self,
@@ -224,7 +244,9 @@ class ArquivoClient:
             base_url: Root URL of Arquivo.pt.
             timeout: Seconds to wait: one number for both connecting and
                 reading, or a ``(connect, read)`` pair. The default allows
-                two minutes for slow full-text searches.
+                two minutes for slow full-text searches. A pair is kept as
+                :attr:`connect_timeout` and :attr:`timeout`; one number sets
+                :attr:`timeout` and leaves :attr:`connect_timeout` ``None``.
             session: An existing :class:`requests.Session` to reuse. When
                 omitted, the client creates and owns one.
             requests_per_second: Request rate; one per second by default.
@@ -236,48 +258,65 @@ class ArquivoClient:
             RateLimitError: If ``requests_per_second`` is faster than
                 :data:`RATE_LIMIT` (``wrapkit.http.RateLimitError``).
         """  # ruff: ignore[extraneous-docstring-exception] - RateLimitError propagates from wrapkit Throttle
-        # Imported here: ``arquivo/__init__.py`` imports this module, so the
-        # version it defines is only importable once the package has loaded.
-        from arquivo import __version__
-
-        # Strip a trailing slash so path joins never produce a double slash.
-        self.base_url = base_url.rstrip("/")
-        self.timeout = timeout
-        # Reuse the caller's session when given; otherwise create one we own
-        # and are responsible for closing.
-        self._session = session or requests.Session()
-        self._owns_session = session is None
-        self._headers = {
-            "User-Agent": user_agent(
-                "arquivo-client",
-                __version__,
-                "https://github.com/hmorao95/arquivo-client",
-            )
-        }
-        # One throttle per host, shared by every client in the process, gates
-        # every request, retries included. There is no cache: every call asks
-        # the service.
-        self._throttle = Throttle(
-            requests_per_second,
-            _log,
-            limit=RATE_LIMIT,
-            key=urlsplit(self.base_url).netloc or self.base_url,
+        connect, read = timeout if isinstance(timeout, tuple) else (None, timeout)
+        super().__init__(
+            # Strip a trailing slash so path joins never produce a double slash.
+            base_url=base_url.rstrip("/"),
+            timeout=read,
+            connect_timeout=connect,
+            session=session,
+            requests_per_second=requests_per_second,
         )
 
-    def __enter__(self) -> Self:
-        """Return ``self`` for use in a ``with`` block."""
-        return self
-
-    def __exit__(self, *_exc: object) -> None:
-        """Close the session on context-manager exit."""
-        self.close()
-
-    def close(self) -> None:
-        """Close the underlying HTTP session if this client created it."""
-        if self._owns_session:
-            self._session.close()
-
     # -- low-level ---------------------------------------------------------
+
+    @override
+    def _throttle_key(self) -> str:
+        """Return the key the throttle shares its history under.
+
+        One throttle per host, shared by every client in the process.
+
+        Returns:
+            The base URL's ``host[:port]``, or the base URL itself when it
+            has none.
+        """
+        return urlsplit(self.base_url).netloc or self.base_url
+
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
+    ) -> None:
+        """Log a request at DEBUG: method, path and the URL-encoded query.
+
+        Args:
+            method: The HTTP method.
+            label: The request's path.
+            pairs: Its query parameters (the service takes no key).
+            body: The request body (none: every request is a GET).
+        """
+        del body
+        _log.debug("%s %s %s", method, label, urlencode(pairs))
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """Turn a non-success answer into the package's exception.
+
+        Args:
+            resp: The answer, after any retries.
+            label: A short name of the request (the messages quote the URL).
+
+        Raises:
+            ArquivoRateLimitError: On HTTP 429.
+            ArquivoNotFoundError: On HTTP 404.
+            ArquivoHTTPError: On any other non-success status.
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_for_error
+        del label
+        if not resp.ok:
+            _raise_for_error(resp)
 
     def _request(
         self, path: str, params: list[tuple[str, str]] | None, label: str
@@ -296,23 +335,8 @@ class ArquivoClient:
             ArquivoRateLimitError: On HTTP 429.
             ArquivoNotFoundError: On HTTP 404.
             ArquivoHTTPError: On any other non-success status.
-        """  # ruff: ignore[extraneous-docstring-exception] - raised by _raise_for_error
-        url = f"{self.base_url}{path}"
-        _log.debug("GET %s %s", path, urlencode(params or []))
-        response = get_with_retries(
-            self._session,
-            url,
-            policy=RETRY_POLICY,
-            throttle=self._throttle,
-            logger=_log,
-            label=label,
-            params=params,
-            timeout=self.timeout,
-            headers=self._headers,
-        )
-        if not response.ok:
-            _raise_for_error(response)
-        return response
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by _check
+        return self._send("GET", path, params=params, label=label, log_label=path)
 
     def _get_json(self, path: str, params: list[tuple[str, str]], label: str) -> Any:
         """Send a GET request and decode its JSON object.
