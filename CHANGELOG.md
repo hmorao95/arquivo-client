@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README's "Data and terms" section says that search results and capture
+  metadata (URLs, titles, snippets, digests, timestamps, CDX lines) also count
+  as Arquivo.pt contents under the research-only, no-distribution rule, and
+  `AGENTS.md` requires made-up text in every new test fixture.
+
 ## [0.2.0] - 2026-12-18
 
 ### Changed

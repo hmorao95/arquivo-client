@@ -276,6 +276,11 @@ is managed and operated by FCT|FCCN. Its
   forbidden**;
 - accessed contents may not be used for commercial purposes or for
   distribution, nor be modified or forwarded to other sites;
+- contents are defined as all information on the site, including "any other
+  data that is an integral part of the website", so search results and
+  capture metadata (URLs, titles, snippets, digests, timestamps, CDX lines)
+  also count as archive contents: they fall under the same research-only,
+  no-distribution rule, including what you export to CSV, Excel or Parquet;
 - users must comply with the applicable law, copyright included: the archived
   pages, texts and images belong to their authors and rights holders, not to
   Arquivo.pt;
