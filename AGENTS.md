@@ -220,7 +220,10 @@ them. Write for those readers.
   query); unregistered URLs fail the test.
 - A test that needs another answer edits a `load()`ed fixture in memory. To
   add a fixture, record one small real answer (a handful of requests at most),
-  trim it and list it in `tests/fixtures/NOTICE.md`.
+  trim it and list it in `tests/fixtures/NOTICE.md`. Before committing it,
+  replace every archived page text, extracted text, title, snippet, caption
+  and alt text with made-up text; never commit archived text, titles or
+  snippets.
 - CLI tests drive `arquivo.cli.main([...])` with an argv list; each test
   runs in a temporary folder, so `outputs/` lands there.
 - The autouse fixtures record wrapkit's sleeps and reset the shared throttle
