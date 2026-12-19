@@ -1,6 +1,10 @@
 # arquivo-client
+*This project is independent and not affiliated with or endorsed by Arquivo.pt or the Foundation for Science and Technology (FCT).*
+*It was built to make research data extraction from Arquivo.pt less burdensome and more reproducible: every request is rate-limited, logged and recorded with its provenance.*
 
 [![PyPI](https://img.shields.io/pypi/v/arquivo-client.svg)](https://pypi.org/project/arquivo-client/)
+[![Downloads](https://static.pepy.tech/badge/arquivo-client/month)](https://pepy.tech/projects/arquivo-client)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/arquivo-client)](https://github.com/hmorao95/arquivo-client/releases)
 [![CI](https://github.com/hmorao95/arquivo-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/arquivo-client/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/arquivo-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/arquivo-client/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
