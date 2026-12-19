@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). `ArquivoClient` subclasses
+  `BaseClient`, so every answer is now recorded with its time and hashes and
+  the client can record and replay snapshots. Files it writes through
+  `wrapkit.io.write_frame` are now the same bytes on every run and operating
+  system (CSV with `\n` line endings).
 - The README's "Data and terms" section says that search results and capture
   metadata (URLs, titles, snippets, digests, timestamps, CDX lines) also count
   as Arquivo.pt contents under the research-only, no-distribution rule, and
