@@ -39,7 +39,7 @@ Layout:
 - `examples/`: runnable examples (they call the live service).
 
 Shared plumbing comes from [`wrapkit`](https://github.com/hmorao95/wrapkit),
-from PyPI (`wrapkit>=0.10,<0.11`): the package logger and CLI logging, the CLI
+from PyPI (`wrapkit>=0.11,<0.12`): the package logger and CLI logging, the CLI
 runner (`wrapkit.cli.run`), `set_parse_fns` and `resolve_out`, the client base
 class (`wrapkit.client.BaseClient`: the session, User-Agent, timeouts, retries
 and throttle), polars conversion and every frame
