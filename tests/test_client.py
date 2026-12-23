@@ -3,8 +3,10 @@
 from __future__ import annotations  # For postponed evaluation of annotations
 
 import datetime as dt  # For date arguments
+import json  # For the made-up search answers
 import logging  # For capturing DEBUG log lines
 from operator import itemgetter  # For the paging test's result keys
+from urllib.parse import parse_qsl, urlsplit  # For reading the queries sent
 
 import pandas as pd  # For expected timestamps and frames
 import polars as pl  # For checking polars results
@@ -288,6 +290,66 @@ def test_search_all_pages_skips_repeats(client):
     assert len(frame) == 4
     assert frame["linkToArchive"].is_unique
     assert len(responses.calls) == 2
+
+
+def _pages_of(results):
+    """This function serves made-up results by page, with the fields asked for and an overlap of one."""
+
+    def answer(request):
+        """This function answers one page of the search."""
+        query = dict(parse_qsl(urlsplit(request.url).query))
+        start, size = int(query["offset"]), int(query["maxItems"])
+        fields = query["fields"].split(",")
+        page = results[start : start + size + 1]
+        items = [{f: r[f] for f in fields if f in r} for r in page]
+        more = "https://arquivo.pt/textsearch?more"
+        links = {"next_page": more} if start + size < len(results) else {}
+        return 200, {}, json.dumps({"response_items": items, **links})
+
+    responses.add_callback(responses.GET, f"{BASE}/textsearch", answer)
+
+
+# Five made-up captures; the first two share their title, URL and time.
+_CAPTURES = [
+    {
+        "title": f"Página inventada {max(n, 1)}",
+        "originalURL": f"https://exemplo.pt/{max(n, 1)}",
+        "tstamp": f"2005010100000{max(n, 1)}",
+        "linkToArchive": f"https://arquivo.pt/wayback/captura-{n}",
+    }
+    for n in range(5)
+]
+
+
+@pytest.mark.parametrize(
+    "fields", [["title", "originalURL", "tstamp"], "title, originalURL, tstamp"]
+)
+@responses.activate
+def test_search_all_pages_with_fields(client, fields):
+    """This function checks that every distinct result is kept, with only the fields asked for."""
+    _pages_of(_CAPTURES)
+    frame = client.search("inventada", max_items=2, all_pages=True, fields=fields)
+    assert list(frame.columns) == ["datetime", "title", "originalURL", "tstamp"]
+    assert frame["tstamp"].tolist() == [c["tstamp"] for c in _CAPTURES]
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_search_all_pages_keeps_an_asked_link(client):
+    """This function checks that ``linkToArchive`` is returned when the caller names it."""
+    _pages_of(_CAPTURES)
+    fields = ["linkToArchive", "title"]
+    items = list(client.iter_search("inventada", page_size=2, fields=fields))
+    assert items == [{f: c[f] for f in fields} for c in _CAPTURES]
+    assert dict(parse_qsl(urlsplit(sent_url()).query))["fields"] == ",".join(fields)
+
+
+@responses.activate
+def test_search_all_pages_without_links(client):
+    """This function checks that results the service sends without a link are still told apart."""
+    _pages_of([{"title": f"Página inventada {n}"} for n in range(5)])
+    frame = client.search("inventada", max_items=2, all_pages=True, fields="title")
+    assert frame["title"].tolist() == [f"Página inventada {n}" for n in range(5)]
 
 
 @responses.activate
@@ -582,6 +644,25 @@ def test_page_original_follows_redirect(client):
     assert page.encoding == "iso-8859-1"
     assert "Página de exemplo" in page.text
     assert page.content.startswith(b"<!DOCTYPE HTML")
+
+
+@pytest.mark.parametrize("original", [True, False])
+@responses.activate
+def test_page_keeps_the_query(client, original):
+    """This function checks that the archived URL keeps its query string."""
+    url = "http://exemplo.pt/noticia.asp?id=42&next=/noFrame/replay/2001/x"
+    archived = f"{BASE}/noFrame/replay/20050102000000{'id_' * original}/{url}"
+    responses.add(
+        responses.GET,
+        f"{BASE}/noFrame/replay/2005{'id_' * original}/{url}",
+        status=307,
+        headers={"Location": archived},
+    )
+    responses.add(responses.GET, archived, body="x", content_type="text/html")
+    page = client.page(url, 2005, original=original)
+    assert page.original_url == url
+    assert page.archive_url == archived
+    assert page.timestamp == "20050102000000"
 
 
 @responses.activate

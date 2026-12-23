@@ -184,6 +184,9 @@ IMAGE_COLUMNS = (
     "matchingPages",
 )
 
+# The full-text search field that names one capture: overlapping pages repeat it.
+_RESULT_ID = "linkToArchive"
+
 # Fields held as whole numbers; the service sends some as text (CDX).
 _INTEGER_FIELDS = frozenset(
     {
@@ -447,7 +450,9 @@ class ArquivoClient(BaseClient):
         This method iterates over full-text search results, page after page.
 
         Pages are fetched lazily, one request each. A result already seen
-        (the service's pages can overlap) is skipped.
+        (the service's pages can overlap) is skipped; results are told apart
+        by ``linkToArchive``, which is asked for even when ``fields`` leaves
+        it out, and is then not returned.
 
         Args:
             query: The search terms (see :meth:`search_page`).
@@ -461,14 +466,25 @@ class ArquivoClient(BaseClient):
             One decoded result item at a time.
         """
         _check_cap(max_results)
+        names = _names(filters.get("fields", "")).split(",")
+        asked = [name.strip() for name in names if name.strip()]
+        # Without a field list the service sends every field, the link included.
+        hidden = bool(asked) and _RESULT_ID.lower() not in {f.lower() for f in asked}
+        if hidden:
+            filters["fields"] = [*asked, _RESULT_ID]
 
         def fetch(size: int, start: int) -> tuple[list[dict[str, Any]], bool]:
             payload = self.search_page(query, max_items=size, offset=start, **filters)
             return _items(payload, "response_items"), bool(payload.get("next_page"))
 
-        yield from _paginate(
-            fetch, page_size, max_results, offset, lambda i: i.get("linkToArchive")
-        )
+        def key(item: dict[str, Any]) -> object:
+            # A result without the link is told apart by all it holds.
+            return item.get(_RESULT_ID) or json.dumps(item, sort_keys=True)
+
+        for item in _paginate(fetch, page_size, max_results, offset, key):
+            if hidden:
+                item.pop(_RESULT_ID, None)
+            yield item
 
     @overload
     def search(
@@ -900,7 +916,8 @@ class ArquivoClient(BaseClient):
             f"/noFrame/replay/{stamp}{modifier}/{url}", None, "replay"
         )
         served, archived = stamp, url
-        if match := _REPLAY_PATH.search(urlsplit(response.url).path):
+        # The archived URL runs to the end of the address, its own query included.
+        if match := _REPLAY_PATH.search(response.url.partition("#")[0]):
             served, archived = match.group(1), match.group(2)
         _log.info(
             "Fetched %s at %s (%d bytes)", archived, served, len(response.content)
