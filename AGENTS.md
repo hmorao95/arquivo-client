@@ -179,7 +179,9 @@ them. Write for those readers.
 - It returns **more items than `maxItems`** (3 for `maxItems=2`, 31 for
   `maxItems=20`, apparently from its default `dedupValue=2` grouping) while
   `next_page` still advances `offset` by `maxItems`, so pages overlap; the
-  pager skips repeats by `linkToArchive`.
+  pager skips repeats by `linkToArchive`. With `fields`, the service sends only
+  the fields named, so `iter_search` adds `linkToArchive` to the request and
+  drops it from the results when the caller did not name it.
 - `to=2005` is echoed in `request_parameters` as `20051231235959` (the end of
   the period, not the start, whatever older documentation says); `from=2000`
   as `20000000000000`.

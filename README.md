@@ -115,10 +115,12 @@ What the options mean:
 - **Lists** (`site`, `doc_type`, `collection`, `fields`, `image_type`) take
   one name, a comma-separated string or a list.
 - **Paging**: `max_items` and `offset` choose one page; `all_pages=True`
-  follows the pages until `max_results` (default 1,000, at most 10,000).
-  The service often returns more results than asked (31 for
-  `max_items=20`) and its pages overlap, so results already seen are skipped. `iter_search` and
-  `iter_images` yield results lazily, one request per page.
+  follows the pages until `max_results` (default 1,000, at most 10,000). The
+  service often returns more results than asked (31 for `max_items=20`) and its
+  pages overlap, so results already seen are skipped. Results are told apart by
+  `linkToArchive`: with `fields`, it is asked for too, and left out of the
+  result unless you named it. `iter_search` and `iter_images` yield results
+  lazily, one request per page.
 - `search_page`, `images_page`, `metadata_raw` and `history_raw` return the
   decoded answers as the service sent them.
 

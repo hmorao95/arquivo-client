@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `search(all_pages=True)` and `iter_search` with a `fields` list that left out
+  `linkToArchive`, such as `["title", "originalURL", "tstamp"]`, returned a
+  single result: every result counted as a repeat of the first. They now return
+  every distinct result. The client asks Arquivo.pt for `linkToArchive` as
+  well, to recognise repeats, and does not return it unless you asked for it.
+  If you saved such a search, run it again: the file holds one result.
+- `ArchivedPage.original_url`, and the message of `arquivo page`, lost the query
+  of an archived URL: `http://exemplo.pt/noticia.asp` instead of
+  `http://exemplo.pt/noticia.asp?id=42`. The content, the timestamp and
+  `archive_url` were right.
+
 ### Changed
 
 - Require wrapkit 0.11 (`wrapkit>=0.11,<0.12`). Nothing changes for users of this package: 0.11 adds a shared update engine (`wrapkit.incremental.update_frame`) that a later release may use.
