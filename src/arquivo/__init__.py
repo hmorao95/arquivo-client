@@ -25,7 +25,7 @@ from arquivo.models import (
 )
 
 # Keep in sync with [project.version] in pyproject.toml and CITATION.cff.
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # __all__ defines the supported API and what `from arquivo import *` exposes.
 __all__ = [
