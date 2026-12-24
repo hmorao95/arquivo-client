@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
 ### Fixed
 
 - `search(all_pages=True)` and `iter_search` with a `fields` list that left out
@@ -124,6 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Network-free test suite on recorded real answers, one opt-in live test,
   Sphinx docs, CI, docs and release-triggered publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/arquivo-client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/hmorao95/arquivo-client/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/hmorao95/arquivo-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hmorao95/arquivo-client/compare/03ea963abf72...v0.2.0
 [0.1.0]: https://github.com/hmorao95/arquivo-client/tree/03ea963abf72
