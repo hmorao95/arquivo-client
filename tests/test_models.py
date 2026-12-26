@@ -124,6 +124,21 @@ def test_page_latin1_is_read_as_browsers_do(name):
     assert page.text == text
 
 
+@pytest.mark.parametrize("name", ["iso-8859-1", "us-ascii", "windows-1252"])
+def test_page_latin1_loses_no_byte(name):
+    """This function checks that bytes without a windows-1252 character stay control characters, as in browsers."""
+    page = _page(b"\x81\x8d\x8f\x90\x9d\xa0\xff", f"text/html; charset={name}")
+    assert page.text == "\x81\x8d\x8f\x90\x9d\xa0\xff"
+
+
+def test_page_header_charset_comes_first():
+    """This function checks that a charset in the header is used when the page names another one."""
+    page = _page(
+        '<meta charset="iso-8859-1">Página €'.encode(), "text/html; charset=UTF-8"
+    )
+    assert page.text.endswith("Página €")
+
+
 def test_page_other_charsets_are_kept():
     """This function checks that only the Latin-1 names are read as windows-1252."""
     page = _page("0,50 €".encode("iso-8859-15"), "text/html; charset=iso-8859-15")

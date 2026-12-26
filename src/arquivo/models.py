@@ -63,10 +63,18 @@ _FIRST_YEAR = "1900"
 # A charset named in a Content-Type header or an HTML <meta> tag.
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
 
-# Python's names of iso-8859-1 (latin1) and us-ascii. Browsers read pages that
-# name them as windows-1252 (https://encoding.spec.whatwg.org/#names-and-labels),
-# where the bytes 0x80 to 0x9F are the euro sign, dashes and curly quotes.
-_READ_AS_WINDOWS_1252 = frozenset({"iso8859-1", "ascii"})
+# Python's names of iso-8859-1 (latin1), us-ascii and windows-1252. Browsers read
+# pages that name any of them as windows-1252
+# (https://encoding.spec.whatwg.org/#names-and-labels).
+_READ_AS_WINDOWS_1252 = frozenset({"iso8859-1", "ascii", "cp1252"})
+
+# Where windows-1252 differs from iso-8859-1: the bytes 0x80 to 0x9F are the euro
+# sign, dashes and curly quotes. Browsers keep the five that stand for nothing
+# (such as 0x81) as control characters, where Python's codec would lose them.
+_WINDOWS_1252 = {
+    byte: bytes([byte]).decode("cp1252", errors="ignore") or chr(byte)
+    for byte in range(0x80, 0xA0)
+}
 
 # Only the head of a page is searched for a <meta> charset.
 _SNIFF_BYTES = 4096
@@ -321,7 +329,7 @@ class ArchivedPage:
         name = self.encoding or "utf-8"
         try:
             if codecs.lookup(name).name in _READ_AS_WINDOWS_1252:
-                name = "cp1252"
+                return self.content.decode("latin-1").translate(_WINDOWS_1252)
             return self.content.decode(name, errors="replace")
         except (LookupError, UnicodeError):  # "undefined" raises UnicodeError
             return self.content.decode("utf-8", errors="replace")

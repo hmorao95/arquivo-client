@@ -94,10 +94,12 @@ results to fetch again.
 - `ArchivedPage.text`, and `arquivo page` without `--out`, turned the euro
   sign, dashes and curly quotes into control or replacement characters on pages
   that name `iso-8859-1`, `latin1` or `us-ascii` as their charset. Such pages
-  are now read as windows-1252, as browsers do. A page that names the charset
-  `undefined` raised a `UnicodeError`; it is now read as UTF-8, like any other
-  unknown name. `encoding`, `content` and files saved with `save` or `--out`
-  were right. Make text files taken from `text` again.
+  are now read as windows-1252, as browsers do; the five bytes that have no
+  character there stay control characters, also on pages that name
+  `windows-1252`. A page that names the charset `undefined` raised a
+  `UnicodeError`; it is now read as UTF-8, like any other unknown name.
+  `encoding`, `content` and files saved with `save` or `--out` were right. Make
+  text files taken from `text` again.
 - On Windows, a table printed by a command and redirected to a file had an
   empty line after every row, and on every system one at the end. pandas skips
   these lines, so the values read from such a file are right. Files written
