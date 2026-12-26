@@ -378,6 +378,90 @@ def test_paginate_stops_on_empty_and_stale_pages():
     assert got == [{"k": 1}]
 
 
+# Where the results of one day sit among the documents the service chooses from.
+_PLACES = (3, 55, 60, 80, 90, 95, 110, 120, 130, 140, 150, 160, 1100)
+
+
+def _gapped_service(places, total):
+    """
+    This function serves made-up results at some places only, as a search between two dates does.
+
+    The service chooses ``maxItems`` documents and then drops those without a
+    capture between the dates, so a page can be short or empty while
+    ``next_page`` names more.
+    """
+
+    def answer(request):
+        """This function answers one page, empty places left out."""
+        query = dict(parse_qsl(urlsplit(request.url).query))
+        start, size = int(query["offset"]), int(query["maxItems"])
+        items = [
+            {"linkToArchive": f"https://arquivo.pt/wayback/{n}"}
+            for n in places
+            if start <= n < start + size
+        ]
+        more = "https://arquivo.pt/textsearch?more"
+        links = {"next_page": more} if start + size < total else {}
+        payload = {"response_items": items, "estimated_nr_results": total, **links}
+        return 200, {}, json.dumps(payload)
+
+    responses.add_callback(responses.GET, f"{BASE}/textsearch", answer)
+
+
+@pytest.mark.parametrize("size", [10, 20, 50, 500])
+@responses.activate
+def test_search_between_dates_goes_past_empty_pages(client, caplog, size):
+    """This function checks that empty pages do not end a search between two dates while a next page is named."""
+    _gapped_service(_PLACES, 1200)
+    day = dt.date(2005, 3, 12)
+    frame = client.search(
+        "inventada", from_date=day, to_date=day, max_items=size, all_pages=True
+    )
+    assert len(frame) == len(_PLACES)
+    assert len(responses.calls) == -(-1200 // size)
+    assert not caplog.records
+
+
+@responses.activate
+def test_search_first_page_empty(client):
+    """This function checks that a search between two dates goes on when its first page is empty."""
+    _gapped_service([14, 33], 60)
+    pages = client.iter_search(
+        "inventada", page_size=10, from_date="2015-04-02", to_date="2015-04-03"
+    )
+    assert len(list(pages)) == 2
+
+
+@pytest.mark.parametrize(("size", "asked", "resume"), [(50, 21, 1050), (500, 11, 5500)])
+@responses.activate
+def test_search_between_dates_ends_after_a_long_gap(
+    client, caplog, sleeps, size, asked, resume
+):
+    """This function checks that a search with a next page for ever ends, says so, and keeps to the rate."""
+    _gapped_service([3, 9000], 10**9)
+    options = {"from_date": 20050312, "to_date": 20050312, "max_items": size}
+    frame = client.search("inventada", all_pages=True, **options)
+    assert len(frame) == 1
+    assert len(responses.calls) == asked
+    assert len(sleeps) == asked - 1
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert f"offset={resume}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [{}, {"to_date": 2005}, {"from_date": 2005}, {"site": "exemplo.pt"}],
+)
+@responses.activate
+def test_search_without_two_bounds_ends_at_an_empty_page(client, caplog, filters):
+    """This function checks that an empty page is the end when the service drops no result."""
+    _gapped_service([3], 10**9)
+    frame = client.search("inventada", max_items=50, all_pages=True, **filters)
+    assert len(frame) == 1
+    assert len(responses.calls) == 2
+    assert not caplog.records
+
+
 @responses.activate
 def test_search_page_returns_raw_answer(client):
     """This function checks that ``search_page`` returns the decoded answer."""
@@ -611,7 +695,7 @@ def _image_bound(text, rest):
     year, month, day, hour, minute = (
         int(text[a:b]) for a, b in ((0, 4), (4, 6), (6, 8), (8, 10), (10, 12))
     )
-    return dt.datetime(year, month, 1) + dt.timedelta(  # ruff: ignore[call-datetime-without-tzinfo] - only compared with its like
+    return dt.datetime(year, month, 1, tzinfo=dt.UTC) + dt.timedelta(
         days=day - 1, hours=hour, minutes=minute, seconds=int(text[12:])
     )
 

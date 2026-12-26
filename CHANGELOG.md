@@ -20,6 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a minute at either end). `search` and `history` read these dates
   correctly.
 
+- `search(all_pages=True)`, `iter_search` and `arquivo search --all-pages`
+  with both `from_date` and `to_date` stopped at the first empty page, without
+  a word, though later pages held results. Arquivo.pt chooses the documents of
+  a page first and then drops those without a capture between the dates
+  ([issue 1659](https://github.com/arquivo/pwa-technologies/issues/1659), open
+  at the provider), so a search of one day could return 1 result out of 13, or
+  none. The client now goes on over empty pages while the service names a next
+  page. It ends after 1,000 places or ten pages without a new result,
+  whichever is further, and then logs a warning with the `offset` to go on
+  from. It does the same for a date with `site` or `collection`, which the
+  service checks in the same way according to its published source code. Every
+  release up to 0.2.1 has this fault. **Run again the saved searches over all
+  pages between two dates that are a few days or less apart**, or that used a
+  small `max_items`. Over a month or more in which much was archived, with 50
+  results a page, an empty page is unlikely. A search with only one of the two
+  dates, and no `site` or `collection`, is not affected.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

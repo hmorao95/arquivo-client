@@ -182,6 +182,15 @@ them. Write for those readers.
   pager skips repeats by `linkToArchive`. With `fields`, the service sends only
   the fields named, so `iter_search` adds `linkToArchive` to the request and
   drops it from the results when the caller did not name it.
+- With both `from` and `to`, pages can be **short or empty before the last
+  one** (<https://github.com/arquivo/pwa-technologies/issues/1659>): the
+  service picks `maxItems` documents and then drops those without a capture
+  that meets the dates, `siteSearch` and `collection` together.
+  `estimated_nr_results` counts documents before both this and the
+  deduplication, so the last pages can be empty too. `_paginate` therefore
+  goes on over empty pages, up to a bounded gap (`_GAP_PLACES`,
+  `_GAP_PAGES`). The image search drops nothing and names a `nextPage` on
+  every page, the last included, so there an empty page is the end.
 - `to=2005` is echoed in `request_parameters` as `20051231235959` (the end of
   the period, not the start, whatever older documentation says); `from=2000`
   as `20000000000000`.

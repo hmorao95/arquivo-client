@@ -122,6 +122,12 @@ MAX_RESULTS_CAP = 10_000
 #: The default of ``max_results``.
 DEFAULT_MAX_RESULTS = 1_000
 
+# How far a full-text search goes on without a new result while the service
+# names a next page: this many places in its list of results, or this many
+# pages if that is further. See _drops_results.
+_GAP_PLACES = 1_000
+_GAP_PAGES = 10
+
 #: Full-text search and metadata fields, in the order the service sends them.
 SEARCH_COLUMNS = (
     "title",
@@ -455,6 +461,15 @@ class ArquivoClient(BaseClient):
         by ``linkToArchive``, which is asked for even when ``fields`` leaves
         it out, and is then not returned.
 
+        With both ``from_date`` and ``to_date``, Arquivo.pt chooses the
+        documents of a page first and then drops those without a capture
+        between the dates, so a page can be short or empty while later pages
+        hold results. Such a search goes on over empty pages as long as the
+        service names a next page. It ends, with a warning in the log, after
+        1,000 places or ten pages without a new result, whichever is further.
+        For a few days or less, use a large ``page_size``: far fewer requests
+        reach the same results.
+
         Args:
             query: The search terms (see :meth:`search_page`).
             page_size: Results per request (1 to 500).
@@ -482,7 +497,8 @@ class ArquivoClient(BaseClient):
             # A result without the link is told apart by all it holds.
             return item.get(_RESULT_ID) or json.dumps(item, sort_keys=True)
 
-        for item in _paginate(fetch, page_size, max_results, offset, key):
+        gap = max(_GAP_PLACES, _GAP_PAGES * page_size) if _drops_results(filters) else 0
+        for item in _paginate(fetch, page_size, max_results, offset, key, gap):
             if hidden:
                 item.pop(_RESULT_ID, None)
             yield item
@@ -533,7 +549,8 @@ class ArquivoClient(BaseClient):
             max_items: Results per request (``maxItems``, 1 to 500).
             offset: Results to skip.
             all_pages: Follow the pages until ``max_results`` results or the
-                last page, with ``max_items`` results per request.
+                last page, with ``max_items`` results per request (see
+                :meth:`iter_search` for searches between two dates).
             max_results: The cap for ``all_pages`` (at most
                 :data:`MAX_RESULTS_CAP`).
             as_polars: Return a :class:`polars.DataFrame` (needs the
@@ -543,7 +560,9 @@ class ArquivoClient(BaseClient):
                 ``fields``; see :class:`~arquivo.models.SearchFilters`.
 
         Returns:
-            One row per result: ``datetime`` (the capture time, UTC, parsed
+            One row per result (with both dates, one page can hold far fewer
+            than ``max_items``, or none, though later pages have results):
+            ``datetime`` (the capture time, UTC, parsed
             from ``tstamp``) and then the service's fields as sent
             (``title``, ``originalURL``, ``linkToArchive``, ``tstamp``,
             ``digest``, ``mimeType``, the ``linkTo...`` links, ``snippet``
@@ -1277,12 +1296,33 @@ def _check_cap(max_results: int) -> None:
         raise ValueError(msg)
 
 
+def _drops_results(filters: SearchFilters) -> bool:
+    """
+    This function tells whether the service may leave results out of a page.
+
+    A document holds every capture with the same content. The service chooses
+    documents by each filter on its own, then drops those without a single
+    capture that meets all of them. One bound alone drops nothing; two dates
+    drop every document captured before and after them but not between
+    (https://github.com/arquivo/pwa-technologies/issues/1659).
+
+    Args:
+        filters: The filters given.
+
+    Returns:
+        ``True`` if two or more filters apply to the capture.
+    """
+    names = ("from_date", "to_date", "site", "collection")
+    return sum(name in filters for name in names) > 1
+
+
 def _paginate(
     fetch: Callable[[int, int], tuple[list[dict[str, Any]], bool]],
     page_size: int,
     max_results: int,
     offset: int,
     key: Callable[[dict[str, Any]], object],
+    gap: int = 0,
 ) -> Iterator[dict[str, Any]]:
     """
     This function yields results page after page, skipping repeats.
@@ -1290,8 +1330,10 @@ def _paginate(
     Each page asks for ``page_size`` results at the running offset, which
     grows by ``page_size``. The service can return more results than asked
     and its pages can overlap, so a result whose ``key`` was already seen is
-    skipped. Paging stops at ``max_results``, at an empty page, at a page with
-    nothing new, or when the service names no next page.
+    skipped. Paging stops at ``max_results``, when the service names no next
+    page, or at a page with nothing new (an empty one included). With ``gap``
+    it goes on over such pages for that many places, then stops with a
+    warning.
 
     Args:
         fetch: Gets ``(items, has_next)`` for a page size and offset.
@@ -1299,6 +1341,7 @@ def _paginate(
         max_results: Most results yielded.
         offset: The first offset.
         key: Identifies a result.
+        gap: Places without a new result to go through before stopping.
 
     Yields:
         The results, in the service's order.
@@ -1306,22 +1349,33 @@ def _paginate(
     seen: set[object] = set()
     count = 0
     start = offset
+    passed = 0  # places since the last new result
     while True:
         items, has_next = fetch(page_size, start)
-        fresh = 0
+        start += page_size
+        passed += page_size
         for item in items:
             ident = key(item)
             if ident in seen:
                 continue
             seen.add(ident)
-            fresh += 1
+            passed = 0
             count += 1
             yield item
             if count >= max_results:
                 return
-        if not fresh or not has_next:
+        if not has_next or (passed and not gap):
             return
-        start += page_size
+        if passed and passed >= gap:
+            _log.warning(
+                "Stopped after %d results: nothing new in the last %d places, "
+                "though Arquivo.pt names a next page. To look further, ask "
+                "again with offset=%d.",
+                count,
+                passed,
+                start,
+            )
+            return
 
 
 def _join_lists(item: dict[str, Any]) -> dict[str, Any]:

@@ -123,6 +123,16 @@ What the options mean:
   `linkToArchive`: with `fields`, it is asked for too, and left out of the
   result unless you named it. `iter_search` and `iter_images` yield results
   lazily, one request per page.
+- **Searches between two dates**: with both `from_date` and `to_date`,
+  Arquivo.pt chooses the documents of a page first and then drops those
+  without a capture between the dates
+  ([their issue 1659](https://github.com/arquivo/pwa-technologies/issues/1659)).
+  For a day or a few days, one page can hold very few results, or none, while
+  later pages have more. Use `all_pages=True`, which goes on over empty pages,
+  and `max_items=500`: with small pages the same search takes many more
+  requests. It ends after 1,000 places or ten pages (whichever is further)
+  without a new result, with a warning in the log that names the `offset` to
+  go on from.
 - `search_page`, `images_page`, `metadata_raw` and `history_raw` return the
   decoded answers as the service sent them.
 
