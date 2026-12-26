@@ -47,9 +47,17 @@ _PREFIX_FORMATS = {
     14: "%Y%m%d%H%M%S",
 }
 
-# Separators callers commonly write in dates and times; Arquivo.pt wants
-# digits only.
+# A date as callers commonly write it: a four-digit year, then two digits for
+# each further part, with or without separators (2000-05-11T20:30:01Z). The
+# fixed widths keep 2000-1-1 from being read as November 2000.
+_WRITTEN_DATE = re.compile(r"[0-9]{4}([-:/ TZ.]*[0-9]{2}){0,5}[-:/ TZ.]*")
+
+# Arquivo.pt wants digits only.
 _SEPARATORS = re.compile(r"[-:/ TZ.]")
+
+# No web page is older. A smaller year is a month written first: 122005 is
+# December 2005, not May 1220.
+_FIRST_YEAR = "1900"
 
 # A charset named in a Content-Type header or an HTML <meta> tag.
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
@@ -64,7 +72,8 @@ def api_timestamp(value: DateLike) -> str:
 
     Args:
         value: A timestamp prefix (``"2000"``, ``200005``, ``"2000-05-11"``,
-            ``"2000-05-11T20:30:01"``, ``"20000511203001"``), a
+            ``"2000-05-11T20:30:01"``, ``"20000511203001"``), the year first
+            and two digits for each other part, a
             :class:`~datetime.date`, or a :class:`~datetime.datetime` (an aware
             one is converted to UTC; a naive one is taken as UTC).
 
@@ -82,17 +91,20 @@ def api_timestamp(value: DateLike) -> str:
     if isinstance(value, bool):
         msg = f"Expected a date or a timestamp, got {value!r}."
         raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - bad value of an accepted union
-    text = _SEPARATORS.sub("", str(value).strip())
-    fmt = _PREFIX_FORMATS.get(len(text)) if text.isdigit() else None
+    written = str(value).strip()
+    text = _SEPARATORS.sub("", written) if _WRITTEN_DATE.fullmatch(written) else ""
     try:
         # strptime checks the month, day and time are real ones.
-        valid = fmt is not None and bool(datetime.strptime(text, fmt))  # ruff: ignore[call-datetime-strptime-without-zone] - only validates the digits
+        valid = text >= _FIRST_YEAR and bool(
+            datetime.strptime(text, _PREFIX_FORMATS[len(text)])  # ruff: ignore[call-datetime-strptime-without-zone] - only validates the digits
+        )
     except ValueError:
         valid = False
     if not valid:
         msg = (
-            f"Expected a timestamp such as 2000, 200005, 20000511 or "
-            f"20000511203001 (YYYYMMDDhhmmss, UTC), got {value!r}."
+            f"Expected a timestamp such as 2000, 2000-05, 2000-05-11 or "
+            f"20000511203001 (YYYYMMDDhhmmss, UTC, the year first and two digits "
+            f"for each other part), got {value!r}."
         )
         raise ValueError(msg)
     return text
@@ -110,7 +122,11 @@ def parse_timestamp(value: str) -> datetime:
 
     Raises:
         ValueError: If ``value`` is not ``YYYYMMDDhhmmss``.
-    """  # ruff: ignore[extraneous-docstring-exception] - raised by datetime.strptime
+    """
+    # strptime alone would split 200011181019 into 10:01:09.
+    if not re.fullmatch(r"[0-9]{14}", value):
+        msg = f"timestamp {value!r} does not match YYYYMMDDhhmmss (14 digits)."
+        raise ValueError(msg)
     return datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
 
 

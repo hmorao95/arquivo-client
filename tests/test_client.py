@@ -617,6 +617,29 @@ def test_history_revisit_status_is_missing(client):
     assert frame["status"].isna().all()
 
 
+@pytest.mark.parametrize("as_polars", [False, True])
+@responses.activate
+def test_history_short_timestamps(client, as_polars):
+    """This function checks that a short timestamp is read to its precision, never as another time."""
+    times = {
+        "20001118101942": "2000-11-18 10:19:42",
+        "200011181019": "2000-11-18 10:19:00",
+        "2000111810": "2000-11-18 10:00:00",
+        "20001118": "2000-11-18 00:00:00",
+        "2000": "2000-01-01 00:00:00",
+        "2000111810194": None,
+        "200013": None,
+        "-": None,
+    }
+    lines = "\n".join(json.dumps({"timestamp": stamp}) for stamp in times)
+    add_body("/wayback/cdx", lines, content_type="text/x-ndjson")
+    frame = client.history("exemplo.pt", as_polars=as_polars)
+    assert frame["timestamp"].to_list() == list(times)
+    assert [
+        None if pd.isna(t) else f"{t:%Y-%m-%d %H:%M:%S}" for t in frame["datetime"]
+    ] == list(times.values())
+
+
 @responses.activate
 def test_history_skips_blank_lines(client):
     """This function checks that blank lines between records are ignored."""

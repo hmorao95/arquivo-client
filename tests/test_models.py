@@ -22,6 +22,9 @@ from arquivo import (
         ("2000-05-11", "20000511"),
         ("2000-05-11T20:30:01Z", "20000511203001"),
         ("2000-05-11 20:30", "200005112030"),
+        ("2000/05/11", "20000511"),
+        ("2000.05", "200005"),
+        (" 2000-05-11 ", "20000511"),
         ("20000511203001", "20000511203001"),
         (dt.date(2000, 5, 11), "20000511"),
         (dt.datetime(2000, 5, 11, 20, 30, 1), "20000511203001"),  # ruff: ignore[call-datetime-without-tzinfo] - naive is read as UTC
@@ -40,7 +43,27 @@ def test_api_timestamp(value, expected):
 
 @pytest.mark.parametrize(
     "value",
-    ["", "abc", "200", "2000051", "200005112030011", "2000-13", "20000230", True],
+    [
+        "",
+        "abc",
+        "200",
+        "2000051",
+        "200005112030011",
+        "2000-13",
+        "20000230",
+        True,
+        # Without leading zeros, or with the year last: never read as another period.
+        "2000-1-1",
+        "2000-1-2",
+        "2000-1-15",
+        "2000-05-1",
+        "1/1/2001",
+        "1/5/2010",
+        "01/05/2010",
+        "12/2005",
+        122005,
+        "99-05",
+    ],
 )
 def test_api_timestamp_rejects(value):
     """This function checks that anything that is not a timestamp prefix is refused."""
@@ -53,8 +76,13 @@ def test_parse_timestamp():
     assert parse_timestamp("20000511203001") == dt.datetime(
         2000, 5, 11, 20, 30, 1, tzinfo=dt.UTC
     )
+
+
+@pytest.mark.parametrize("value", ["2000", "200011181019", "20001118 01019", "x"])
+def test_parse_timestamp_needs_14_digits(value):
+    """This function checks that a shorter timestamp is refused, not read as another time."""
     with pytest.raises(ValueError, match="does not match"):
-        parse_timestamp("2000")
+        parse_timestamp(value)
 
 
 def _page(content: bytes, content_type: str | None = None, timestamp="20000511203001"):

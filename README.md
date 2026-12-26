@@ -111,7 +111,9 @@ What the options mean:
   `date(2005, 6, 30)` the whole day. A `datetime` is an exact moment, even at
   midnight.
 - **Timestamps** of captures are 14 digits, `YYYYMMDDhhmmss`, in UTC, and are
-  the time of the *crawl*, not of publication. `metadata` and
+  the time of the *crawl*, not of publication. In `history`, some old captures
+  have fewer (`200011181019`, without the seconds); `datetime` then holds the
+  start of the minute, hour or day given. `metadata` and
   `extracted_text` need the exact one (take it from `history` or `search`);
   `page` accepts a prefix and is redirected to the closest capture.
 - **Lists** (`site`, `doc_type`, `collection`, `fields`, `image_type`) take
@@ -148,7 +150,7 @@ parsed UTC datetimes (`datetime64[ns, UTC]`) in front:
 | `history` | `datetime` (from `timestamp`) | `urlkey`, `timestamp`, `url`, `mime`, `status`, `digest`, `length`, `offset`, `filename`, `collection`, `source`, `source-coll`; `status`, `length` and `offset` are nullable integers |
 | `images` | `img_datetime`, `page_datetime` | `imgSrc`, `imgWidth`, `imgHeight`, `imgTitle`, `imgAlt`, `imgCaption`, `imgTstamp`, `imgMimeType`, `imgLinkToArchive`, `imgDigest`, `pageURL`, `pageTstamp`, `pageTitle`, `pageLinkToArchive`, `collection`; list fields are joined with `" | "` |
 
-The 14-digit timestamps stay as text, ready for `page`, `metadata` and
+The timestamps stay as text, ready for `page`, `metadata` and
 `extracted_text`. An empty result has every column. `as_polars=True` returns a
 `polars.DataFrame` (install the `polars` extra:
 `pip install "arquivo-client[polars]"`). Excel output drops the time zone (the

@@ -48,6 +48,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expected**. A search that Arquivo.pt cuts short for lack of time still looks
   like any other.
 
+- `history` gave a wrong time of day in `datetime` for old captures whose
+  timestamp has fewer than 14 digits: `200011181019` became 10:01:09 instead
+  of 10:19. It is now read to the precision given (10:19:00). `timestamp` was
+  right, so a saved file need not be fetched again: **recompute `datetime` from
+  `timestamp`** where that is shorter than 14 digits. `parse_timestamp` made
+  the same mistake and now raises a `ValueError` for anything but 14 digits,
+  as its documentation says. Every release up to 0.2.1 has this fault.
+
+- Dates without leading zeros, or with the year last, could be read as
+  another period: `"2000-1-1"` as November 2000, `"2000-1-2"` as December 2000,
+  `"1/5/2010"` as the year 1520. They now raise a `ValueError` that names the
+  accepted form, in `from_date`, `to_date`, `closest` and the timestamp of
+  `page`, `metadata` and `extracted_text`; so does a year before 1900. Every
+  release up to 0.2.1 has this fault. Run again any call that was given such a
+  date.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

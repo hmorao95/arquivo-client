@@ -222,6 +222,10 @@ _log = package_logger("arquivo")
 # The capture timestamp and archived URL in a final replay URL.
 _REPLAY_PATH = re.compile(r"/noFrame/replay/(\d{4,14})(?:[a-z]{2}_)?/(.+)$")
 
+# What completes a year, or a longer timestamp cut at any field, to the start
+# of its period: ``stamp + _START[len(stamp):]``.
+_START = "YYYY0101000000"
+
 # The longest slice of an HTML error page kept in an error message.
 _DETAIL_CHARS = 200
 
@@ -766,8 +770,9 @@ class ArquivoClient(BaseClient):
 
         Returns:
             One row per capture: ``datetime`` (UTC, parsed from
-            ``timestamp``), then ``urlkey``, ``timestamp`` (the 14-digit text
-            the replay and metadata calls take), ``url``, ``mime``,
+            ``timestamp``), then ``urlkey``, ``timestamp`` (the text
+            the replay and metadata calls take, 14 digits or, for some old
+            captures, fewer), ``url``, ``mime``,
             ``status``, ``length`` and ``offset`` (nullable integers),
             ``digest``, ``filename``, ``collection``, ``source`` and
             ``source-coll``.
@@ -1184,7 +1189,7 @@ def _image_stamp(value: DateLike, *, end: bool = False) -> str:
     if len(stamp) in {4, 14}:
         return stamp
     if not end:
-        return stamp + "YYYYMM01000000"[len(stamp) :]
+        return stamp + _START[len(stamp) :]
     if len(stamp) == len("YYYYMM"):
         days = calendar.monthrange(int(stamp[:4]), int(stamp[4:]))[1]
         stamp += str(days)
@@ -1449,7 +1454,12 @@ def _join_lists(item: dict[str, Any]) -> dict[str, Any]:
 
 def _parse_stamps(values: pd.Series) -> pd.Series:
     """
-    This function parses 14-digit timestamps into UTC datetimes.
+    This function parses timestamps into UTC datetimes.
+
+    Some old captures have fewer than 14 digits (``200011181019``, without
+    the seconds). They are read to the precision given, as in
+    :attr:`ArchivedPage.captured_at`: the parts not given are the first of
+    their kind.
 
     Args:
         values: The timestamps as text (missing or malformed ones allowed).
@@ -1458,8 +1468,15 @@ def _parse_stamps(values: pd.Series) -> pd.Series:
         ``datetime64[ns, UTC]`` values, ``NaT`` where a timestamp is missing
         or malformed.
     """
+
+    def complete(stamp: str) -> str | None:
+        # No part of a timestamp is one digit long: 13 digits are a fault.
+        readable = stamp.isdigit() and len(stamp) in {4, 6, 8, 10, 12, 14}
+        return stamp + _START[len(stamp) :] if readable else None
+
+    full = values.astype("string").map(complete, na_action="ignore")
     return pd.to_datetime(
-        values.astype("string"), format="%Y%m%d%H%M%S", utc=True, errors="coerce"
+        full, format="%Y%m%d%H%M%S", utc=True, errors="coerce"
     ).astype("datetime64[ns, UTC]")
 
 
