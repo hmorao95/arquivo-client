@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import csv  # For reading a redirected table row by row
 import io  # For reading CSV output
 import logging  # For flushing the log file handler
 from pathlib import Path  # For the expected output path
@@ -178,6 +179,24 @@ def test_images():
 
 
 @responses.activate
+def test_images_of_one_month():
+    """This function checks that ``--from-date`` and ``--to-date`` of a month ask for all of it."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    main(["images", "lisboa", "--from-date", "2015-06", "--to-date", "2015-06"])
+    sent = sent_params(0)
+    assert (sent["from"], sent["to"]) == ("20150601000000", "20150630235959")
+
+
+@responses.activate
+def test_images_of_two_sites():
+    """This function checks that a list with a space after the comma asks for every name in it."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    main(["images", "lisboa", "--site", "a.pt, b.pt", "--image-type", "jpeg, png"])
+    sent = sent_params(0)
+    assert (sent["siteSearch"], sent["type"]) == ("a.pt,b.pt", "jpeg,png")
+
+
+@responses.activate
 def test_metadata():
     """This function checks that ``arquivo metadata`` prints one row; the timestamp stays text."""
     add_json(
@@ -278,6 +297,21 @@ def test_console_script_returns_none(monkeypatch, capsys):
     assert cli() is None
     assert "tstamp" in capsys.readouterr().out
     assert sent_url(0).startswith(BASE)
+
+
+@responses.activate
+def test_printed_csv_has_no_blank_lines(monkeypatch, tmp_path):
+    """This function checks that a table redirected to a file has no empty row, also with Windows line ends."""
+    add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
+    path = tmp_path / "history.csv"
+    # newline="\r\n" is what a redirected stream does on Windows.
+    with path.open("w", encoding="utf-8", newline="\r\n") as redirected:
+        monkeypatch.setattr("sys.stdout", redirected)
+        main(["history", "bportugal.pt"])
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert len(rows) == 4
+    assert {len(row) for row in rows} == {len(rows[0])}
 
 
 def test_pipes_are_utf8(monkeypatch, tmp_path):

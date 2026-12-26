@@ -10,6 +10,7 @@ prefixes (``2000``, ``200005``, ``20000511``) in its date filters.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import codecs  # For recognising the names of Latin-1
 import re  # For the separators in date text
 from dataclasses import dataclass  # For the frozen page model
 from datetime import (
@@ -26,7 +27,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence  # For the name-list type
+    from collections.abc import Iterable  # For the name-list type
 
 #: What the date arguments accept: a timestamp prefix as text or a number
 #: (``"2000"``, ``2000``, ``"2000-05-11"``, ``"20000511203001"``), a
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 type DateLike = str | int | date | datetime
 
 #: One name or several: ``"pdf"``, ``"pdf,doc"`` or ``["pdf", "doc"]``.
-type Names = str | Sequence[str]
+type Names = str | Iterable[str]
 
 # The format of a valid timestamp prefix, by length: year, month, day, hour,
 # minute, second.
@@ -47,12 +48,33 @@ _PREFIX_FORMATS = {
     14: "%Y%m%d%H%M%S",
 }
 
-# Separators callers commonly write in dates and times; Arquivo.pt wants
-# digits only.
+# A date as callers commonly write it: a four-digit year, then two digits for
+# each further part, with or without separators (2000-05-11T20:30:01Z). The
+# fixed widths keep 2000-1-1 from being read as November 2000.
+_WRITTEN_DATE = re.compile(r"[0-9]{4}([-:/ TZ.]*[0-9]{2}){0,5}[-:/ TZ.]*")
+
+# Arquivo.pt wants digits only.
 _SEPARATORS = re.compile(r"[-:/ TZ.]")
+
+# No web page is older. A smaller year is a month written first: 122005 is
+# December 2005, not May 1220.
+_FIRST_YEAR = "1900"
 
 # A charset named in a Content-Type header or an HTML <meta> tag.
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+
+# Python's names of iso-8859-1 (latin1), us-ascii and windows-1252. Browsers read
+# pages that name any of them as windows-1252
+# (https://encoding.spec.whatwg.org/#names-and-labels).
+_READ_AS_WINDOWS_1252 = frozenset({"iso8859-1", "ascii", "cp1252"})
+
+# Where windows-1252 differs from iso-8859-1: the bytes 0x80 to 0x9F are the euro
+# sign, dashes and curly quotes. Browsers keep the five that stand for nothing
+# (such as 0x81) as control characters, where Python's codec would lose them.
+_WINDOWS_1252 = {
+    byte: bytes([byte]).decode("cp1252", errors="ignore") or chr(byte)
+    for byte in range(0x80, 0xA0)
+}
 
 # Only the head of a page is searched for a <meta> charset.
 _SNIFF_BYTES = 4096
@@ -64,7 +86,8 @@ def api_timestamp(value: DateLike) -> str:
 
     Args:
         value: A timestamp prefix (``"2000"``, ``200005``, ``"2000-05-11"``,
-            ``"2000-05-11T20:30:01"``, ``"20000511203001"``), a
+            ``"2000-05-11T20:30:01"``, ``"20000511203001"``), the year first
+            and two digits for each other part, a
             :class:`~datetime.date`, or a :class:`~datetime.datetime` (an aware
             one is converted to UTC; a naive one is taken as UTC).
 
@@ -82,17 +105,20 @@ def api_timestamp(value: DateLike) -> str:
     if isinstance(value, bool):
         msg = f"Expected a date or a timestamp, got {value!r}."
         raise ValueError(msg)  # ruff: ignore[type-check-without-type-error] - bad value of an accepted union
-    text = _SEPARATORS.sub("", str(value).strip())
-    fmt = _PREFIX_FORMATS.get(len(text)) if text.isdigit() else None
+    written = str(value).strip()
+    text = _SEPARATORS.sub("", written) if _WRITTEN_DATE.fullmatch(written) else ""
     try:
         # strptime checks the month, day and time are real ones.
-        valid = fmt is not None and bool(datetime.strptime(text, fmt))  # ruff: ignore[call-datetime-strptime-without-zone] - only validates the digits
+        valid = text >= _FIRST_YEAR and bool(
+            datetime.strptime(text, _PREFIX_FORMATS[len(text)])  # ruff: ignore[call-datetime-strptime-without-zone] - only validates the digits
+        )
     except ValueError:
         valid = False
     if not valid:
         msg = (
-            f"Expected a timestamp such as 2000, 200005, 20000511 or "
-            f"20000511203001 (YYYYMMDDhhmmss, UTC), got {value!r}."
+            f"Expected a timestamp such as 2000, 2000-05, 2000-05-11 or "
+            f"20000511203001 (YYYYMMDDhhmmss, UTC, the year first and two digits "
+            f"for each other part), got {value!r}."
         )
         raise ValueError(msg)
     return text
@@ -110,7 +136,11 @@ def parse_timestamp(value: str) -> datetime:
 
     Raises:
         ValueError: If ``value`` is not ``YYYYMMDDhhmmss``.
-    """  # ruff: ignore[extraneous-docstring-exception] - raised by datetime.strptime
+    """
+    # strptime alone would split 200011181019 into 10:01:09.
+    if not re.fullmatch(r"[0-9]{14}", value):
+        msg = f"timestamp {value!r} does not match YYYYMMDDhhmmss (14 digits)."
+        raise ValueError(msg)
     return datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
 
 
@@ -165,9 +195,11 @@ class ImageFilters(TypedDict, total=False):
 
     Attributes:
         from_date: Earliest capture date (``from``; the service's default is
-            1996).
+            1996); a shorter prefix is the start of its period.
         to_date: Latest capture date (``to``; the service's default is the
-            end of last year).
+            end of last year); a shorter prefix is the end of its period, so
+            ``2015-06`` keeps all of June 2015. The client completes both, as
+            the image search reads only years and 14-digit times as meant.
         site: Sites to search (``siteSearch``); ``*.host`` includes
             subdomains.
         image_type: Image types (``type``), such as ``jpeg``, ``png``,
@@ -201,9 +233,12 @@ class HistoryFilters(TypedDict, total=False):
             period).
         filters: CDX filters, each ``[!][=|~]field:expression``, such as
             ``"status:200"`` or ``"!mime:text/html"`` (repeatable ``filter``).
-        collapse_time: Collapse consecutive captures whose timestamps share
-            this many leading digits (``collapseTime``; ``8`` keeps one a
-            day).
+        collapse_time: Drop a line whose status and first digits of the
+            timestamp (this many) are those of the line before it
+            (``collapseTime``). For one URL, ``8`` keeps about one capture a
+            day. The URL is not compared: with a prefix, host or domain,
+            whole URLs captured on the same day as the one before them are
+            dropped too.
         sort: ``reverse`` (newest first) or ``closest`` (``sort``).
         closest: Sort by distance from this time (``closest``; exact URLs
             only).
@@ -285,12 +320,18 @@ class ArchivedPage:
         """
         This method returns the body decoded with :attr:`encoding` (UTF-8 if none is named).
 
-        Undecodable bytes, and an unknown charset name, fall back to
-        replacement characters rather than an error.
+        A page that names ``iso-8859-1`` or ``us-ascii`` is read as
+        windows-1252, as browsers do, so the euro sign, dashes and curly
+        quotes are kept. Undecodable bytes become replacement characters, and
+        with an unknown charset name the body is read as UTF-8, rather than an
+        error.
         """
+        name = self.encoding or "utf-8"
         try:
-            return self.content.decode(self.encoding or "utf-8", errors="replace")
-        except LookupError:
+            if codecs.lookup(name).name in _READ_AS_WINDOWS_1252:
+                return self.content.decode("latin-1").translate(_WINDOWS_1252)
+            return self.content.decode(name, errors="replace")
+        except (LookupError, UnicodeError):  # "undefined" raises UnicodeError
             return self.content.decode("utf-8", errors="replace")
 
     def save(self, path: str | Path) -> Path:

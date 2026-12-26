@@ -182,6 +182,21 @@ them. Write for those readers.
   pager skips repeats by `linkToArchive`. With `fields`, the service sends only
   the fields named, so `iter_search` adds `linkToArchive` to the request and
   drops it from the results when the caller did not name it.
+- With both `from` and `to`, pages can be **short or empty before the last
+  one** (<https://github.com/arquivo/pwa-technologies/issues/1659>): the
+  service picks `maxItems` documents and then drops those without a capture
+  that meets the dates, `siteSearch` and `collection` together.
+  `estimated_nr_results` counts documents before both this and the
+  deduplication, so the last pages can be empty too. `_paginate` therefore
+  goes on over empty pages, up to a bounded gap (`_GAP_PLACES`,
+  `_GAP_PAGES`). The image search drops nothing and names a `nextPage` on
+  every page, the last included, so there an empty page is the end.
+- A full-text search that **fails inside the service** (its search engine does
+  not answer) comes as HTTP 200 with no items, `estimated_nr_results` 0 and a
+  `next_page`; a search that finds nothing has no `next_page`. Read in the
+  published source and tests of the service
+  (<https://github.com/arquivo/page-search-api>), not seen live.
+  `_retry_answer` retries such an answer and `search_page` then raises.
 - `to=2005` is echoed in `request_parameters` as `20051231235959` (the end of
   the period, not the start, whatever older documentation says); `from=2000`
   as `20000000000000`.
@@ -197,7 +212,14 @@ them. Write for those readers.
   error shape; its success body is `text/plain;charset=UTF-8`.
 - **CDX** answers `output=json` as NDJSON (`text/x-ndjson`), every value a
   string (`status`, `length`, `offset`); no capture is an empty 200 body.
-  `limit` is capped at 100,000 (also the default when omitted).
+  `limit` is capped at 100,000 (also the default when omitted). Old captures
+  have a line per archive file (60 lines for 28 captures of bportugal.pt in
+  2000) and some have timestamps of 12 digits. `collapseTime` compares each
+  line with the one before it by timestamp prefix and status only, not by URL.
+- **Image search dates**: `from` and `to` are read as meant only as a year or
+  as 14 digits. To any other length the service adds `0101000000` or
+  `1231235959` and reads the result leniently (`to=201506` ends on 13 June,
+  `to=20150630` on 3 July), so `_image_stamp` completes them.
 - **Image search**: `maxItems` capped at 200; `imgTitle`, `imgAlt`,
   `imgCaption` and `collection` are lists; `imgDigest` (64 hex characters)
   comes by default although the docs list it as hidden; `safeSearch` is on by

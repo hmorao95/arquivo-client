@@ -19,9 +19,10 @@ metadata
   HTTP status and ARC/WARC file. See {py:meth}`~arquivo.ArquivoClient.metadata`.
 
 CDX
-  The capture index of the archive (`/wayback/cdx`), one line per capture with
-  its `urlkey`, timestamp, MIME type, status, digest and file location. See
-  {py:meth}`~arquivo.ArquivoClient.history`.
+  The capture index of the archive (`/wayback/cdx`), one line for each archive
+  file that holds a {term}`capture`, with its `urlkey`, timestamp, MIME type,
+  status, digest and file location. A capture held in several files has several
+  lines. See {py:meth}`~arquivo.ArquivoClient.history`.
 
 match type
   How the CDX server reads the URL: `exact`, `prefix` (everything under a

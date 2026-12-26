@@ -5,7 +5,7 @@ A typed Python wrapper for the
 [Arquivo.pt](https://arquivo.pt), the Portuguese web archive.
 
 It searches the full text and the images of the archive, looks up a capture's
-metadata, lists every capture of a URL from the CDX index, and fetches archived
+metadata, lists the captures of a URL from the CDX index, and fetches archived
 pages and the text extracted from them. Results are
 [pandas](https://pandas.pydata.org/) DataFrames that keep every raw field and
 add parsed UTC datetimes, with polars output, CSV/Excel/Parquet export and a

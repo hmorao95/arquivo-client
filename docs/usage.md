@@ -20,7 +20,8 @@ with ArquivoClient() as client:
     # One capture's metadata (exact 14-digit timestamp).
     client.metadata("https://bportugal.pt/", "20000511203001")
 
-    # Every capture of a URL, or of a whole domain, from the CDX index.
+    # The captures of a URL, or of a whole domain, from the CDX index: the
+    # oldest 1,000 lines, unless limit says otherwise (up to 100,000).
     client.history("bportugal.pt", to_date=2001)
     client.history(
         "bportugal.pt", match_type="domain", filters="status:200", limit=5000
@@ -32,7 +33,7 @@ with ArquivoClient() as client:
     # The archived page (the closest capture to the timestamp) and its text.
     page = client.page("https://bportugal.pt/", "20000511203001")
     page.timestamp, page.content_type, page.encoding
-    page.text  # decoded with the page's own charset
+    page.text  # decoded with the page's charset (iso-8859-1 as windows-1252)
     page.save("bportugal-2000.html")
     client.extracted_text("https://bportugal.pt/", "20000511203001")
 
@@ -46,14 +47,20 @@ What the options mean:
 
 - **Dates** (`from_date`, `to_date`, `closest`) take a timestamp prefix as
   text or a number (`2000`, `"2000-05"`, `"2000-05-11"`, `"20000511203001"`),
-  a `date` or a `datetime` (converted to UTC). Arquivo.pt reads a short `to`
-  as the *end* of its period, so `to_date=2005` keeps all of 2005.
+  a `date` or a `datetime` (converted to UTC). A short `to_date` is the *end*
+  of its period: `2005` keeps all of 2005, `"2005-06"` all of June and
+  `date(2005, 6, 30)` the whole day. A `datetime` is an exact moment, even at
+  midnight.
 - **Timestamps** of captures are 14 digits, `YYYYMMDDhhmmss`, in UTC, and are
-  the time of the *crawl*, not of publication. `metadata` and
+  the time of the *crawl*, not of publication. In `history`, some old captures
+  have fewer (`200011181019`, without the seconds); `datetime` then holds the
+  start of the minute, hour or day given. `metadata` and
   `extracted_text` need the exact one (take it from `history` or `search`);
   `page` accepts a prefix and is redirected to the closest capture.
 - **Lists** (`site`, `doc_type`, `collection`, `fields`, `image_type`) take
-  one name, a comma-separated string or a list.
+  one name, a comma-separated string (spaces after the commas are fine), or a
+  list or other collection of names. An empty one is refused: leave the option
+  out to search everything.
 - **Paging**: `max_items` and `offset` choose one page; `all_pages=True`
   follows the pages until `max_results` (default 1,000, at most 10,000). The
   service often returns more results than asked (31 for `max_items=20`) and its
@@ -61,6 +68,30 @@ What the options mean:
   `linkToArchive`: with `fields`, it is asked for too, and left out of the
   result unless you named it. `iter_search` and `iter_images` yield results
   lazily, one request per page.
+- **Searches between two dates**: with both `from_date` and `to_date`,
+  Arquivo.pt chooses the documents of a page first and then drops those
+  without a capture between the dates
+  ([their issue 1659](https://github.com/arquivo/pwa-technologies/issues/1659)).
+  For a day or a few days, one page can hold very few results, or none, while
+  later pages have more. Use `all_pages=True`, which goes on over empty pages,
+  and `max_items=500`: with small pages the same search takes many more
+  requests. It ends after 1,000 places or ten pages (whichever is further)
+  without a new result, with a warning in the log that names the `offset` to
+  go on from. The same holds for any two of a date, `site` and `collection`.
+- **History**: `history` returns at most `limit` lines of the index, oldest
+  first: 1,000 by default, 100,000 at most. When the answer is as long as the
+  limit, a warning in the log says that there may be more. The index has a line
+  for each archive file that holds a capture, so an old capture can have two
+  rows or more (same `url`, `timestamp` and `digest`, another `filename`), and
+  they count towards the limit. To count captures, first use
+  `drop_duplicates(["url", "timestamp", "digest"])`.
+- **`collapse_time`** drops a line whose status and first digits of the
+  timestamp are those of the line before it: for one URL, `8` keeps about one
+  capture a day. It does not compare the URL, so with `match_type` `prefix`,
+  `host` or `domain` it also drops whole URLs that were captured on the same
+  day as the one before them in the list; a warning in the log says so. For one
+  capture a day of each page, leave it out there and keep the first row of each
+  `urlkey` and day.
 - `search_page`, `images_page`, `metadata_raw` and `history_raw` return the
   decoded answers as the service sent them.
 
@@ -76,7 +107,7 @@ parsed UTC datetimes (`datetime64[ns, UTC]`) in front:
 | `history` | `datetime` (from `timestamp`) | `urlkey`, `timestamp`, `url`, `mime`, `status`, `digest`, `length`, `offset`, `filename`, `collection`, `source`, `source-coll`; `status`, `length` and `offset` are nullable integers |
 | `images` | `img_datetime`, `page_datetime` | `imgSrc`, `imgWidth`, `imgHeight`, `imgTitle`, `imgAlt`, `imgCaption`, `imgTstamp`, `imgMimeType`, `imgLinkToArchive`, `imgDigest`, `pageURL`, `pageTstamp`, `pageTitle`, `pageLinkToArchive`, `collection`; list fields are joined with `" | "` |
 
-The 14-digit timestamps stay as text, ready for `page`, `metadata` and
+The timestamps stay as text, ready for `page`, `metadata` and
 `extracted_text`. An empty result has every column. `as_polars=True` returns a
 `polars.DataFrame` (install the `polars` extra:
 `pip install "arquivo-client[polars]"`). Excel output drops the time zone (the
@@ -120,9 +151,10 @@ inside a uv project, prefix with `uv run`).
 arquivo search "banco de portugal" --from-date 2000 --to-date 2005 --max-items 20 --out results.csv
 arquivo search euro --site bportugal.pt --doc-type pdf --all-pages --max-results 200
 
-# Captures of a URL (CDX), of a whole domain, one a day
+# Captures of a URL (CDX), one a day, and of a whole domain
 arquivo history bportugal.pt
-arquivo history bportugal.pt --match-type domain --collapse-time 8 --cdx-filter status:200
+arquivo history bportugal.pt --collapse-time 8 --cdx-filter status:200
+arquivo history bportugal.pt --match-type domain --cdx-filter status:200 --limit 20000
 
 # Image search
 arquivo images lisboa --size lg --max-items 10
@@ -147,7 +179,8 @@ traceback goes to the log.
 
 The library logs to the `arquivo` logger and stays silent until you attach a
 handler: each request (its path and query, HTTP status and time) at `DEBUG`,
-one summary per call at `INFO`, retries at `WARNING`.
+one summary per call at `INFO`, retries and results that may be incomplete at
+`WARNING`.
 
 ```python
 import logging
@@ -164,5 +197,8 @@ message in `detail`); a missing capture or text raises its subclass
 `ArquivoNotFoundError` (also for a metadata lookup that finds nothing, which
 the service answers with HTTP 200 and no items); HTTP 429 raises
 `ArquivoRateLimitError`. A success answer in an unexpected shape raises
-`ArquivoResponseError` (also a `ValueError`). Bad arguments raise
-`ValueError` before any request is sent.
+`ArquivoResponseError` (also a `ValueError`). So does a full-text search whose
+answer shows that Arquivo.pt's search engine did not reply (HTTP 200, nothing
+found, and yet a next page), once three retries have not helped. Bad arguments,
+an option the method does not know among them, raise `ValueError` before any
+request is sent.

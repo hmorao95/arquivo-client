@@ -266,6 +266,84 @@ def test_search_validation(client, kwargs, message):
         client.search("x", **kwargs)
 
 
+@pytest.mark.parametrize(
+    ("method", "options", "message"),
+    [
+        ("search", {"sites": "exemplo.pt"}, "'sites'.*site"),
+        ("search", {"type": "pdf"}, "'type'.*doc_type"),
+        ("search", {"all_page": True}, "'all_page'"),
+        ("search_page", {"to": "2005"}, "'to'.*to_date"),
+        ("iter_search", {"dedup": -1}, "'dedup'.*dedup_value"),
+        ("images", {"doc_type": "png"}, "'doc_type'.*image_type"),
+        ("images_page", {"safesearch": False}, "'safesearch'.*safe_search"),
+        ("iter_images", {"language": "pt"}, "'language'"),
+        ("history", {"filter": "status:200"}, "'filter'.*filters"),
+        ("history", {"max_results": 5000}, "'max_results'"),
+        ("history_raw", {"collapse": 8, "a": 1}, "'a', 'collapse'"),
+    ],
+)
+def test_unknown_options_are_refused(client, method, options, message):
+    """This function checks that an option the method does not know is refused before any request, not ignored."""
+    with pytest.raises(ValueError, match=message):
+        list(getattr(client, method)("exemplo.pt", **options))
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        "publico.pt, exemplo.pt",
+        " publico.pt ,exemplo.pt,",
+        ["publico.pt", " exemplo.pt"],
+        ("publico.pt,exemplo.pt",),
+        pd.Series(["publico.pt", "exemplo.pt"], index=[7, 9]),
+        pd.Index(["publico.pt", "exemplo.pt"]),
+        {"publico.pt": 1, "exemplo.pt": 2}.keys(),
+    ],
+)
+@responses.activate
+def test_lists_are_sent_without_spaces(client, site):
+    """This function checks that every way of giving several names sends the same list."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    add_json("/textsearch", "textsearch_bportugal")
+    client.images("lisboa", site=site, image_type="jpeg, png", collection="A, B")
+    sent = sent_params(0)
+    assert sent["siteSearch"] == "publico.pt,exemplo.pt"
+    assert (sent["type"], sent["collection"]) == ("jpeg,png", "A,B")
+    client.search("lisboa", site=site, doc_type="pdf, doc")
+    sent = sent_params(1)
+    assert (sent["siteSearch"], sent["type"]) == ("publico.pt,exemplo.pt", "pdf,doc")
+
+
+@responses.activate
+def test_names_from_a_generator_hold_on_every_page(client):
+    """This function checks that names that can be read only once still filter the later pages."""
+    _pages_of(_CAPTURES)
+    names = (name for name in ("title", "tstamp"))
+    sites = (name for name in ("a.pt", "b.pt"))
+    frame = client.search(
+        "inventada", max_items=2, all_pages=True, fields=names, site=sites
+    )
+    assert list(frame.columns) == ["datetime", "title", "tstamp"]
+    assert len(responses.calls) == 3
+    assert {sent_params(n)["siteSearch"] for n in range(3)} == {"a.pt,b.pt"}
+    assert {sent_params(n)["fields"] for n in range(3)} == {
+        "title,tstamp,linkToArchive"
+    }
+
+
+@pytest.mark.parametrize("empty", ["", " , ", [], pd.Series([], dtype="object"), set()])
+def test_an_empty_list_is_refused(client, empty):
+    """This function checks that no name at all is refused: the service would drop the filter and send everything."""
+    for call in (
+        lambda: client.search("x", site=empty),
+        lambda: client.search("x", all_pages=True, fields=empty),
+        lambda: client.images("x", image_type=empty),
+        lambda: client.images("x", all_pages=True, collection=empty),
+    ):
+        with pytest.raises(ValueError, match="at least one name"):
+            call()
+
+
 def test_search_needs_a_query(client):
     """This function checks that an empty query is refused."""
     with pytest.raises(ValueError, match="query"):
@@ -378,6 +456,143 @@ def test_paginate_stops_on_empty_and_stale_pages():
     assert got == [{"k": 1}]
 
 
+# Where the results of one day sit among the documents the service chooses from.
+_PLACES = (3, 55, 60, 80, 90, 95, 110, 120, 130, 140, 150, 160, 1100)
+
+
+def _gapped_service(places, total):
+    """
+    This function serves made-up results at some places only, as a search between two dates does.
+
+    The service chooses ``maxItems`` documents and then drops those without a
+    capture between the dates, so a page can be short or empty while
+    ``next_page`` names more.
+    """
+
+    def answer(request):
+        """This function answers one page, empty places left out."""
+        query = dict(parse_qsl(urlsplit(request.url).query))
+        start, size = int(query["offset"]), int(query["maxItems"])
+        items = [
+            {"linkToArchive": f"https://arquivo.pt/wayback/{n}"}
+            for n in places
+            if start <= n < start + size
+        ]
+        more = "https://arquivo.pt/textsearch?more"
+        links = {"next_page": more} if start + size < total else {}
+        payload = {"response_items": items, "estimated_nr_results": total, **links}
+        return 200, {}, json.dumps(payload)
+
+    responses.add_callback(responses.GET, f"{BASE}/textsearch", answer)
+
+
+@pytest.mark.parametrize("size", [10, 20, 50, 500])
+@responses.activate
+def test_search_between_dates_goes_past_empty_pages(client, caplog, size):
+    """This function checks that empty pages do not end a search between two dates while a next page is named."""
+    _gapped_service(_PLACES, 1200)
+    day = dt.date(2005, 3, 12)
+    frame = client.search(
+        "inventada", from_date=day, to_date=day, max_items=size, all_pages=True
+    )
+    assert len(frame) == len(_PLACES)
+    assert len(responses.calls) == -(-1200 // size)
+    assert not caplog.records
+
+
+@responses.activate
+def test_search_first_page_empty(client):
+    """This function checks that a search between two dates goes on when its first page is empty."""
+    _gapped_service([14, 33], 60)
+    pages = client.iter_search(
+        "inventada", page_size=10, from_date="2015-04-02", to_date="2015-04-03"
+    )
+    assert len(list(pages)) == 2
+
+
+@pytest.mark.parametrize(("size", "asked", "resume"), [(50, 21, 1050), (500, 11, 5500)])
+@responses.activate
+def test_search_between_dates_ends_after_a_long_gap(
+    client, caplog, sleeps, size, asked, resume
+):
+    """This function checks that a search with a next page for ever ends, says so, and keeps to the rate."""
+    _gapped_service([3, 9000], 10**9)
+    options = {"from_date": 20050312, "to_date": 20050312, "max_items": size}
+    frame = client.search("inventada", all_pages=True, **options)
+    assert len(frame) == 1
+    assert len(responses.calls) == asked
+    assert len(sleeps) == asked - 1
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert f"offset={resume}" in caplog.text
+
+
+@responses.activate
+def test_search_goes_on_from_the_offset_named(client, caplog):
+    """This function checks that a search continued at the offset of the warning loses and repeats nothing."""
+    _gapped_service([3, 49, 1099, 1100, 1600], 2000)
+    options = {"from_date": 20050312, "to_date": 20050312, "all_pages": True}
+    first = client.search("inventada", **options)
+    offset = int(caplog.text.partition("offset=")[2].partition(".")[0])
+    assert offset == 1050
+    second = client.search("inventada", offset=offset, **options)
+    found = [*first["linkToArchive"], *second["linkToArchive"]]
+    assert [int(link.rpartition("/")[2]) for link in found] == [3, 49, 1099, 1100, 1600]
+    assert len(responses.calls) == 40
+    assert len(caplog.records) == 1
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [{}, {"to_date": 2005}, {"from_date": 2005}, {"site": "exemplo.pt"}],
+)
+@responses.activate
+def test_search_without_two_bounds_ends_at_an_empty_page(client, caplog, filters):
+    """This function checks that an empty page is the end when the service drops no result."""
+    _gapped_service([3], 10**9)
+    frame = client.search("inventada", max_items=50, all_pages=True, **filters)
+    assert len(frame) == 1
+    assert len(responses.calls) == 2
+    assert not caplog.records
+
+
+# What the service answers when its search engine does not: HTTP 200, nothing
+# found, and yet a next page.
+_FAILED_SEARCH = {
+    "response_items": [],
+    "estimated_nr_results": 0,
+    "next_page": "https://arquivo.pt/textsearch?q=inventada&offset=50",
+}
+
+
+@responses.activate
+def test_failed_search_is_retried(client, sleeps):
+    """This function checks that an answer of a search engine that is down is asked for again."""
+    add_json("/textsearch", _FAILED_SEARCH)
+    add_json("/textsearch", "textsearch_bportugal")
+    assert len(_search(client)) == 3
+    assert len(responses.calls) == 2
+    assert sleeps
+
+
+@responses.activate
+def test_failed_search_raises(client):
+    """This function checks that a search that keeps failing raises instead of finding nothing."""
+    add_json("/textsearch", _FAILED_SEARCH)
+    with pytest.raises(ArquivoResponseError, match="search engine"):
+        client.search("inventada")
+    assert len(responses.calls) == 4
+
+
+@responses.activate
+def test_failed_page_raises(client):
+    """This function checks that a failed page does not end a search over all pages as if it were the last."""
+    first = load("textsearch_bportugal")
+    add_json("/textsearch", first, params={**SEARCH_QUERY, "offset": "0"})
+    add_json("/textsearch", _FAILED_SEARCH, params={**SEARCH_QUERY, "offset": "2"})
+    with pytest.raises(ArquivoResponseError, match="search engine"):
+        _search(client, all_pages=True)
+
+
 @responses.activate
 def test_search_page_returns_raw_answer(client):
     """This function checks that ``search_page`` returns the decoded answer."""
@@ -467,6 +682,52 @@ def test_history_options_are_sent(client):
     assert "collapseTime=8&sort=closest&closest=20000511" in url
 
 
+def _index_lines(count):
+    """This function returns made-up index lines, one a day from 1 January 2001."""
+    first = dt.date(2001, 1, 1)
+    days = (first + dt.timedelta(days=n) for n in range(count))
+    return "\n".join(json.dumps({"timestamp": f"{day:%Y%m%d}120000"}) for day in days)
+
+
+@pytest.mark.parametrize(("sent", "warned"), [(9, False), (10, True)])
+@responses.activate
+def test_history_says_when_the_limit_is_reached(client, caplog, sent, warned):
+    """This function checks that an answer as long as the limit is reported as probably cut."""
+    add_body("/wayback/cdx", _index_lines(sent), content_type="text/x-ndjson")
+    assert len(client.history("exemplo.pt", limit=10)) == sent
+    assert [r.levelname for r in caplog.records] == ["WARNING"] * warned
+    assert ("limit of 10" in caplog.text) is warned
+
+
+@responses.activate
+def test_history_says_when_the_default_limit_is_reached(client, caplog):
+    """This function checks that a plain call that returns 1,000 captures says that there may be more."""
+    add_body("/wayback/cdx", _index_lines(1000), content_type="text/x-ndjson")
+    assert len(client.history("exemplo.pt")) == 1000
+    assert "limit of 1000" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "options", "warned"),
+    [
+        ("exemplo.pt", {"match_type": "domain"}, True),
+        ("exemplo.pt", {"match_type": "prefix"}, True),
+        ("*.exemplo.pt", {}, True),
+        ("exemplo.pt/noticias/*", {}, True),
+        ("exemplo.pt", {"match_type": "exact"}, False),
+        ("exemplo.pt", {}, False),
+    ],
+)
+@responses.activate
+def test_history_says_that_collapsing_can_drop_urls(
+    client, caplog, url, options, warned
+):
+    """This function checks that ``collapse_time`` over several URLs warns that whole URLs can be missing."""
+    add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
+    client.history(url, collapse_time=8, **options)
+    assert ("collapse_time" in caplog.text) is warned
+
+
 @responses.activate
 def test_history_single_filter_and_polars(client):
     """This function checks one filter given as text, and polars output."""
@@ -493,6 +754,29 @@ def test_history_revisit_status_is_missing(client):
     add_body("/wayback/cdx", revisit, content_type="text/x-ndjson")
     frame = client.history("bportugal.pt")
     assert frame["status"].isna().all()
+
+
+@pytest.mark.parametrize("as_polars", [False, True])
+@responses.activate
+def test_history_short_timestamps(client, as_polars):
+    """This function checks that a short timestamp is read to its precision, never as another time."""
+    times = {
+        "20001118101942": "2000-11-18 10:19:42",
+        "200011181019": "2000-11-18 10:19:00",
+        "2000111810": "2000-11-18 10:00:00",
+        "20001118": "2000-11-18 00:00:00",
+        "2000": "2000-01-01 00:00:00",
+        "2000111810194": None,
+        "200013": None,
+        "-": None,
+    }
+    lines = "\n".join(json.dumps({"timestamp": stamp}) for stamp in times)
+    add_body("/wayback/cdx", lines, content_type="text/x-ndjson")
+    frame = client.history("exemplo.pt", as_polars=as_polars)
+    assert frame["timestamp"].to_list() == list(times)
+    assert [
+        None if pd.isna(t) else f"{t:%Y-%m-%d %H:%M:%S}" for t in frame["datetime"]
+    ] == list(times.values())
 
 
 @responses.activate
@@ -571,6 +855,91 @@ def test_images_filters_are_sent(client):
         "collection": "AWP16",
         "safeSearch": "off",
     }
+
+
+# Capture times on both sides of the ends of a year, a month, a leap month, a day,
+# an hour and a minute.
+_IMAGE_STAMPS = [
+    "20141231235959",
+    "20150101000000",
+    "20150531235959",
+    "20150601000000",
+    "20150615115959",
+    "20150615120000",
+    "20150615123000",
+    "20150615123059",
+    "20150615123100",
+    "20150615125959",
+    "20150615130000",
+    "20150630000000",
+    "20150630235959",
+    "20150701000000",
+    "20151231235959",
+    "20160101000000",
+    "20160201000000",
+    "20160229235959",
+    "20160301000000",
+]
+
+
+def _image_bound(text, rest):
+    """
+    This function reads a date as the image search does.
+
+    Fourteen digits are read as they are. Anything else gets the start or the
+    end of a year added, whatever its length, and the last field, the
+    seconds, takes every digit left over.
+    """
+    if len(text) != 14:
+        text += rest
+    year, month, day, hour, minute = (
+        int(text[a:b]) for a, b in ((0, 4), (4, 6), (6, 8), (8, 10), (10, 12))
+    )
+    return dt.datetime(year, month, 1, tzinfo=dt.UTC) + dt.timedelta(
+        days=day - 1, hours=hour, minutes=minute, seconds=int(text[12:])
+    )
+
+
+def _image_service():
+    """This function serves made-up images captured at ``_IMAGE_STAMPS``, between the dates asked for."""
+
+    def answer(request):
+        """This function answers with the images between ``from`` and ``to``."""
+        query = dict(parse_qsl(urlsplit(request.url).query))
+        first = _image_bound(query["from"], "0101000000")
+        last = _image_bound(query["to"], "1231235959")
+        items = [
+            {"imgTstamp": s, "imgLinkToArchive": f"https://arquivo.pt/wayback/{s}"}
+            for s in _IMAGE_STAMPS
+            if first <= _image_bound(s, "") <= last
+        ]
+        return 200, {}, json.dumps({"responseItems": items, "totalItems": len(items)})
+
+    responses.add_callback(responses.GET, f"{BASE}/imagesearch", answer)
+
+
+@pytest.mark.parametrize(
+    ("from_date", "to_date", "first", "last"),
+    [
+        (2015, 2015, "20150101000000", "20151231235959"),
+        ("2015-06", "2015-06", "20150601000000", "20150630235959"),
+        ("2016-02", "2016-02", "20160201000000", "20160229235959"),
+        (dt.date(2015, 6, 30), "20150630", "20150630000000", "20150630235959"),
+        ("2015-06-15 12", "2015-06-15 12", "20150615120000", "20150615125959"),
+        ("2015-06-15 12:30", "201506151230", "20150615123000", "20150615123059"),
+        ("20150615123059", "20150615123100", "20150615123059", "20150615123100"),
+        (2015, "2015-06", "20150101000000", "20150630235959"),
+    ],
+)
+@responses.activate
+def test_images_dates_cover_their_whole_period(client, from_date, to_date, first, last):
+    """This function checks that a short date starts and ends an image search where its period does."""
+    _image_service()
+    frame = client.images("lisboa", from_date=from_date, to_date=to_date)
+    kept = [s for s in _IMAGE_STAMPS if first <= s <= last]
+    assert frame["imgTstamp"].tolist() == kept
+    pages = client.iter_images("lisboa", from_date=from_date, to_date=to_date)
+    assert [item["imgTstamp"] for item in pages] == kept
 
 
 @responses.activate
@@ -819,3 +1188,28 @@ def test_writers(client, tmp_path):
     back = pd.read_parquet(parquet)
     assert back["datetime"].iloc[0] == pd.Timestamp("2000-10-19 07:59:00", tz="UTC")
     assert as_json.read_text("utf-8").lstrip().startswith("[")
+
+
+@pytest.mark.parametrize("name", ["h.csv", "h.json"])
+@responses.activate
+def test_polars_integers_are_written_as_integers(client, tmp_path, name):
+    """This function checks that a column with a gap is written the same from polars as from pandas."""
+    line = {"timestamp": "20160302221646", "length": "6195", "offset": "18978688"}
+    lines = [json.dumps({**line, "status": status}) for status in ("200", "-")]
+    add_body("/wayback/cdx", "\n".join(lines), content_type="text/x-ndjson")
+    path = tmp_path / name
+    client.write(client.history("exemplo.pt"), path)
+    expected = path.read_bytes()
+    client.write(client.history("exemplo.pt", as_polars=True), path)
+    assert path.read_bytes() == expected
+
+
+@responses.activate
+def test_polars_integers_in_parquet_and_excel(client, tmp_path):
+    """This function checks that a polars frame with a gap keeps its integers in Parquet and writes to Excel."""
+    lines = '{"timestamp": "20160302221646", "status": "200"}\n{"url": "exemplo.pt"}'
+    add_body("/wayback/cdx", lines, content_type="text/x-ndjson")
+    frame = client.history("exemplo.pt", as_polars=True)
+    back = pd.read_parquet(client.to_parquet(frame, tmp_path / "h.parquet"))
+    assert str(back["status"].dtype) == "Int64"
+    assert len(pd.read_excel(client.to_excel(frame, tmp_path / "h.xlsx"))) == 2
