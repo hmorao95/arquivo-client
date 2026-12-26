@@ -1066,7 +1066,14 @@ class ArquivoClient(BaseClient):
         Returns:
             The path written.
         """
-        data = frame if isinstance(frame, pd.DataFrame) else frame.to_pandas()
+        if isinstance(frame, pd.DataFrame):
+            data = frame
+        else:
+            data = frame.to_pandas()
+            for name, dtype in frame.schema.items():
+                # polars turns whole numbers with a gap into decimals (200.0).
+                if dtype.is_integer() and frame[name].null_count():
+                    data[name] = pd.array(frame[name].to_list(), dtype="Int64")
         written = write_frame(data, path, fmt)
         _log.info("Wrote %d rows to %s", len(data), written)
         return written

@@ -33,7 +33,7 @@ with ArquivoClient() as client:
     # The archived page (the closest capture to the timestamp) and its text.
     page = client.page("https://bportugal.pt/", "20000511203001")
     page.timestamp, page.content_type, page.encoding
-    page.text  # decoded with the page's own charset
+    page.text  # decoded with the page's charset (iso-8859-1 as windows-1252)
     page.save("bportugal-2000.html")
     client.extracted_text("https://bportugal.pt/", "20000511203001")
 

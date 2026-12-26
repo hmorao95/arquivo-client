@@ -106,10 +106,28 @@ def test_page_without_charset_is_utf8():
     assert page.text == "Página"
 
 
-def test_page_unknown_charset_falls_back():
-    """This function checks that an unknown charset name falls back to UTF-8."""
-    page = _page("Página".encode(), "text/html; charset=klingon")
+@pytest.mark.parametrize("name", ["klingon", "undefined", "hex"])
+def test_page_unknown_charset_falls_back(name):
+    """This function checks that a charset name that decodes no text falls back to UTF-8."""
+    page = _page("Página".encode(), f"text/html; charset={name}")
     assert page.text == "Página"
+
+
+@pytest.mark.parametrize(
+    "name", ["iso-8859-1", "ISO-8859-1", "latin1", "us-ascii", "windows-1252"]
+)
+def test_page_latin1_is_read_as_browsers_do(name):
+    """This function checks that the euro sign, dash and curly quotes of a Latin-1 page are kept."""
+    text = "Preço da “bica” \N{EN DASH} 0,50 €"
+    page = _page(text.encode("cp1252"), f"text/html; charset={name}")
+    assert page.encoding == name
+    assert page.text == text
+
+
+def test_page_other_charsets_are_kept():
+    """This function checks that only the Latin-1 names are read as windows-1252."""
+    page = _page("0,50 €".encode("iso-8859-15"), "text/html; charset=iso-8859-15")
+    assert page.text == "0,50 €"
 
 
 def test_capture_time_to_the_precision_given():

@@ -163,7 +163,10 @@ class ArquivoCLI:
             The CSV text, or a status line naming the file written.
         """
         if out is None:
-            return str(frame.to_csv(index=False))
+            # Windows turns each \n into its own line end, and Fire prints the last.
+            return str(frame.to_csv(index=False, lineterminator="\n")).removesuffix(
+                "\n"
+            )
         path = ArquivoClient.write(frame, resolve_out(out))
         return f"Wrote {len(frame)} rows to {path}"
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import csv  # For reading a redirected table row by row
 import io  # For reading CSV output
 import logging  # For flushing the log file handler
 from pathlib import Path  # For the expected output path
@@ -287,6 +288,21 @@ def test_console_script_returns_none(monkeypatch, capsys):
     assert cli() is None
     assert "tstamp" in capsys.readouterr().out
     assert sent_url(0).startswith(BASE)
+
+
+@responses.activate
+def test_printed_csv_has_no_blank_lines(monkeypatch, tmp_path):
+    """This function checks that a table redirected to a file has no empty row, also with Windows line ends."""
+    add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
+    path = tmp_path / "history.csv"
+    # newline="\r\n" is what a redirected stream does on Windows.
+    with path.open("w", encoding="utf-8", newline="\r\n") as redirected:
+        monkeypatch.setattr("sys.stdout", redirected)
+        main(["history", "bportugal.pt"])
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.reader(handle))
+    assert len(rows) == 4
+    assert {len(row) for row in rows} == {len(rows[0])}
 
 
 def test_pipes_are_utf8(monkeypatch, tmp_path):

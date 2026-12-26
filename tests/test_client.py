@@ -1173,3 +1173,28 @@ def test_writers(client, tmp_path):
     back = pd.read_parquet(parquet)
     assert back["datetime"].iloc[0] == pd.Timestamp("2000-10-19 07:59:00", tz="UTC")
     assert as_json.read_text("utf-8").lstrip().startswith("[")
+
+
+@pytest.mark.parametrize("name", ["h.csv", "h.json"])
+@responses.activate
+def test_polars_integers_are_written_as_integers(client, tmp_path, name):
+    """This function checks that a column with a gap is written the same from polars as from pandas."""
+    line = {"timestamp": "20160302221646", "length": "6195", "offset": "18978688"}
+    lines = [json.dumps({**line, "status": status}) for status in ("200", "-")]
+    add_body("/wayback/cdx", "\n".join(lines), content_type="text/x-ndjson")
+    path = tmp_path / name
+    client.write(client.history("exemplo.pt"), path)
+    expected = path.read_bytes()
+    client.write(client.history("exemplo.pt", as_polars=True), path)
+    assert path.read_bytes() == expected
+
+
+@responses.activate
+def test_polars_integers_in_parquet_and_excel(client, tmp_path):
+    """This function checks that a polars frame with a gap keeps its integers in Parquet and writes to Excel."""
+    lines = '{"timestamp": "20160302221646", "status": "200"}\n{"url": "exemplo.pt"}'
+    add_body("/wayback/cdx", lines, content_type="text/x-ndjson")
+    frame = client.history("exemplo.pt", as_polars=True)
+    back = pd.read_parquet(client.to_parquet(frame, tmp_path / "h.parquet"))
+    assert str(back["status"].dtype) == "Int64"
+    assert len(pd.read_excel(client.to_excel(frame, tmp_path / "h.xlsx"))) == 2

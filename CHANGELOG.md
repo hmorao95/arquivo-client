@@ -98,6 +98,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line for each archive file that holds a capture, so old captures can have two
   rows or more. The rows are unchanged; the README says how to count captures.
 
+- `ArchivedPage.text`, and `arquivo page` without `--out`, turned the euro
+  sign, dashes and curly quotes into control or replacement characters on pages
+  that name `iso-8859-1`, `latin1` or `us-ascii` as their charset. Such pages
+  are now read as windows-1252, as browsers do. A page that names the charset
+  `undefined` raised a `UnicodeError`; it is now read as UTF-8, like any other
+  unknown name. `encoding`, `content` and files saved with `save` or `--out`
+  were right. Make text files taken from `text` again.
+- On Windows, a table printed by a command and redirected to a file had an
+  empty line after every row, and on every system one at the end. pandas skips
+  these lines, so the values read from such a file are right. Files written
+  with `--out` were not affected.
+- `write`, `to_csv` and `to_parquet` wrote the whole numbers of a polars frame
+  as decimals (status `200.0`) when a capture had no value in that column. They
+  are now written as from a pandas frame. The values were right; write the file
+  again if you compare these columns as text.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

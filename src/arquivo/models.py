@@ -10,6 +10,7 @@ prefixes (``2000``, ``200005``, ``20000511``) in its date filters.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import codecs  # For recognising the names of Latin-1
 import re  # For the separators in date text
 from dataclasses import dataclass  # For the frozen page model
 from datetime import (
@@ -61,6 +62,11 @@ _FIRST_YEAR = "1900"
 
 # A charset named in a Content-Type header or an HTML <meta> tag.
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+
+# Python's names of iso-8859-1 (latin1) and us-ascii. Browsers read pages that
+# name them as windows-1252 (https://encoding.spec.whatwg.org/#names-and-labels),
+# where the bytes 0x80 to 0x9F are the euro sign, dashes and curly quotes.
+_READ_AS_WINDOWS_1252 = frozenset({"iso8859-1", "ascii"})
 
 # Only the head of a page is searched for a <meta> charset.
 _SNIFF_BYTES = 4096
@@ -306,12 +312,18 @@ class ArchivedPage:
         """
         This method returns the body decoded with :attr:`encoding` (UTF-8 if none is named).
 
-        Undecodable bytes, and an unknown charset name, fall back to
-        replacement characters rather than an error.
+        A page that names ``iso-8859-1`` or ``us-ascii`` is read as
+        windows-1252, as browsers do, so the euro sign, dashes and curly
+        quotes are kept. Undecodable bytes become replacement characters, and
+        with an unknown charset name the body is read as UTF-8, rather than an
+        error.
         """
+        name = self.encoding or "utf-8"
         try:
-            return self.content.decode(self.encoding or "utf-8", errors="replace")
-        except LookupError:
+            if codecs.lookup(name).name in _READ_AS_WINDOWS_1252:
+                name = "cp1252"
+            return self.content.decode(name, errors="replace")
+        except (LookupError, UnicodeError):  # "undefined" raises UnicodeError
             return self.content.decode("utf-8", errors="replace")
 
     def save(self, path: str | Path) -> Path:
