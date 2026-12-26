@@ -57,7 +57,9 @@ What the options mean:
   `extracted_text` need the exact one (take it from `history` or `search`);
   `page` accepts a prefix and is redirected to the closest capture.
 - **Lists** (`site`, `doc_type`, `collection`, `fields`, `image_type`) take
-  one name, a comma-separated string or a list.
+  one name, a comma-separated string (spaces after the commas are fine), or a
+  list or other collection of names. An empty one is refused: leave the option
+  out to search everything.
 - **Paging**: `max_items` and `offset` choose one page; `all_pages=True`
   follows the pages until `max_results` (default 1,000, at most 10,000). The
   service often returns more results than asked (31 for `max_items=20`) and its
@@ -180,5 +182,6 @@ the service answers with HTTP 200 and no items); HTTP 429 raises
 `ArquivoRateLimitError`. A success answer in an unexpected shape raises
 `ArquivoResponseError` (also a `ValueError`). So does a full-text search whose
 answer shows that Arquivo.pt's search engine did not reply (HTTP 200, nothing
-found, and yet a next page), once three retries have not helped. Bad arguments
-raise `ValueError` before any request is sent.
+found, and yet a next page), once three retries have not helped. Bad arguments,
+an option the method does not know among them, raise `ValueError` before any
+request is sent.

@@ -64,6 +64,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release up to 0.2.1 has this fault. Run again any call that was given such a
   date.
 
+- An option that a method does not know was ignored, so its filter was not
+  applied: `history(url, filter="status:200")` returned captures of every
+  status (the option is `filters`), `history(url, max_results=5000)` stopped at
+  1,000 (`limit`) and `search("euro", type="pdf")` returned every type
+  (`doc_type`). Such an option now raises a `ValueError` that lists the
+  options. The command line refused them already. Every release up to 0.2.1
+  has this fault. **Run again the calls that now raise.**
+- `images`, `iter_images` and `arquivo images` with a string such as
+  `site="publico.pt, expresso.pt"` left out every site after the first, because
+  the image search takes the space for part of the name. `image_type` was sent
+  in the same way. Spaces around names are now dropped, for all lists and all
+  methods. Every release up to 0.2.1 has this fault. **Run again the saved
+  image searches with a space after a comma**; lists and strings without
+  spaces were right.
+- An empty list, such as `site=[]`, searched everything, as Arquivo.pt drops an
+  empty filter. It now raises a `ValueError`. A list from a generator filtered
+  the first page only, with `all_pages=True`; it now holds for every page.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

@@ -266,6 +266,84 @@ def test_search_validation(client, kwargs, message):
         client.search("x", **kwargs)
 
 
+@pytest.mark.parametrize(
+    ("method", "options", "message"),
+    [
+        ("search", {"sites": "exemplo.pt"}, "'sites'.*site"),
+        ("search", {"type": "pdf"}, "'type'.*doc_type"),
+        ("search", {"all_page": True}, "'all_page'"),
+        ("search_page", {"to": "2005"}, "'to'.*to_date"),
+        ("iter_search", {"dedup": -1}, "'dedup'.*dedup_value"),
+        ("images", {"doc_type": "png"}, "'doc_type'.*image_type"),
+        ("images_page", {"safesearch": False}, "'safesearch'.*safe_search"),
+        ("iter_images", {"language": "pt"}, "'language'"),
+        ("history", {"filter": "status:200"}, "'filter'.*filters"),
+        ("history", {"max_results": 5000}, "'max_results'"),
+        ("history_raw", {"collapse": 8, "a": 1}, "'a', 'collapse'"),
+    ],
+)
+def test_unknown_options_are_refused(client, method, options, message):
+    """This function checks that an option the method does not know is refused before any request, not ignored."""
+    with pytest.raises(ValueError, match=message):
+        list(getattr(client, method)("exemplo.pt", **options))
+
+
+@pytest.mark.parametrize(
+    "site",
+    [
+        "publico.pt, exemplo.pt",
+        " publico.pt ,exemplo.pt,",
+        ["publico.pt", " exemplo.pt"],
+        ("publico.pt,exemplo.pt",),
+        pd.Series(["publico.pt", "exemplo.pt"], index=[7, 9]),
+        pd.Index(["publico.pt", "exemplo.pt"]),
+        {"publico.pt": 1, "exemplo.pt": 2}.keys(),
+    ],
+)
+@responses.activate
+def test_lists_are_sent_without_spaces(client, site):
+    """This function checks that every way of giving several names sends the same list."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    add_json("/textsearch", "textsearch_bportugal")
+    client.images("lisboa", site=site, image_type="jpeg, png", collection="A, B")
+    sent = sent_params(0)
+    assert sent["siteSearch"] == "publico.pt,exemplo.pt"
+    assert (sent["type"], sent["collection"]) == ("jpeg,png", "A,B")
+    client.search("lisboa", site=site, doc_type="pdf, doc")
+    sent = sent_params(1)
+    assert (sent["siteSearch"], sent["type"]) == ("publico.pt,exemplo.pt", "pdf,doc")
+
+
+@responses.activate
+def test_names_from_a_generator_hold_on_every_page(client):
+    """This function checks that names that can be read only once still filter the later pages."""
+    _pages_of(_CAPTURES)
+    names = (name for name in ("title", "tstamp"))
+    sites = (name for name in ("a.pt", "b.pt"))
+    frame = client.search(
+        "inventada", max_items=2, all_pages=True, fields=names, site=sites
+    )
+    assert list(frame.columns) == ["datetime", "title", "tstamp"]
+    assert len(responses.calls) == 3
+    assert {sent_params(n)["siteSearch"] for n in range(3)} == {"a.pt,b.pt"}
+    assert {sent_params(n)["fields"] for n in range(3)} == {
+        "title,tstamp,linkToArchive"
+    }
+
+
+@pytest.mark.parametrize("empty", ["", " , ", [], pd.Series([], dtype="object"), set()])
+def test_an_empty_list_is_refused(client, empty):
+    """This function checks that no name at all is refused: the service would drop the filter and send everything."""
+    for call in (
+        lambda: client.search("x", site=empty),
+        lambda: client.search("x", all_pages=True, fields=empty),
+        lambda: client.images("x", image_type=empty),
+        lambda: client.images("x", all_pages=True, collection=empty),
+    ):
+        with pytest.raises(ValueError, match="at least one name"):
+            call()
+
+
 def test_search_needs_a_query(client):
     """This function checks that an empty query is refused."""
     with pytest.raises(ValueError, match="query"):

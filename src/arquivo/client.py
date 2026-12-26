@@ -26,6 +26,7 @@ from typing import (
     TYPE_CHECKING,  # For the type-checking guard
     Any,  # For loose JSON types
     Literal,  # For the as_polars overloads
+    cast,  # For keeping the filter type of checked filters
     overload,  # For typing pandas and polars results apart
     override,  # For marking overridden base-client methods
 )
@@ -54,6 +55,9 @@ from arquivo.exceptions import (
 )
 from arquivo.models import (
     ArchivedPage,  # For the fetched pages
+    HistoryFilters,  # For the names of the history options
+    ImageFilters,  # For the names of the image filters
+    SearchFilters,  # For the names of the search filters
     api_timestamp,  # For the timestamp arguments
 )
 
@@ -61,6 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import (
         Callable,  # For annotating the page fetchers
         Iterator,  # For annotating the result iterators
+        Mapping,  # For annotating the options given
     )
     from pathlib import Path  # For annotating output paths
     from typing import Unpack  # For typing the filter keyword arguments
@@ -70,10 +75,7 @@ if TYPE_CHECKING:
 
     from arquivo.models import (
         DateLike,  # For annotating date arguments
-        HistoryFilters,  # For typing the history options
-        ImageFilters,  # For typing the image filters
         Names,  # For annotating name lists
-        SearchFilters,  # For typing the search filters
     )
 
 DEFAULT_BASE_URL = "https://arquivo.pt"
@@ -209,6 +211,9 @@ _INTEGER_FIELDS = frozenset(
         "matchingPages",
     }
 )
+
+# Options that take one name or several (see _names).
+_LIST_OPTIONS = frozenset({"site", "doc_type", "image_type", "collection", "fields"})
 
 # The image search sends titles, alt texts, captions and collections as lists;
 # they are joined with this separator so the frame writes to CSV and Excel.
@@ -515,8 +520,8 @@ class ArquivoClient(BaseClient):
             One decoded result item at a time.
         """
         _check_cap(max_results)
-        names = _names(filters.get("fields", "")).split(",")
-        asked = [name.strip() for name in names if name.strip()]
+        filters = cast("SearchFilters", _options(filters, SearchFilters))
+        asked = str(filters["fields"]).split(",") if "fields" in filters else []
         # Without a field list the service sends every field, the link included.
         hidden = bool(asked) and _RESULT_ID.lower() not in {f.lower() for f in asked}
         if hidden:
@@ -849,6 +854,7 @@ class ArquivoClient(BaseClient):
             One decoded result item at a time.
         """
         _check_cap(max_results)
+        filters = cast("ImageFilters", _options(filters, ImageFilters))
 
         def fetch(size: int, start: int) -> tuple[list[dict[str, Any]], bool]:
             payload = self.images_page(query, max_items=size, offset=start, **filters)
@@ -1129,19 +1135,61 @@ def _raise_for_error(response: requests.Response) -> None:
     raise ArquivoHTTPError(status, response.url, detail)
 
 
-def _names(value: Names) -> str:
+def _names(value: Names, option: str) -> str:
     """
     This function joins one name or several into the comma-separated list the API takes.
 
+    Spaces around a name are dropped: the image search would take the second
+    of ``a.pt, b.pt`` for a site whose name starts with a space.
+
     Args:
-        value: A name, a comma-separated string, or a sequence of names.
+        value: A name, a comma-separated string, or several of them.
+        option: The option's name, for the message.
 
     Returns:
         The comma-separated text.
+
+    Raises:
+        ValueError: If there is no name; the service would then drop the
+            filter and send everything.
     """
-    if isinstance(value, str):
-        return value
-    return ",".join(str(v) for v in value)
+    given = [value] if isinstance(value, str) else value
+    names = [name.strip() for text in given for name in str(text).split(",")]
+    joined = ",".join(name for name in names if name)
+    if not joined:
+        msg = f"{option} needs at least one name, got {value!r}; leave it out for all."
+        raise ValueError(msg)
+    return joined
+
+
+def _options(given: Mapping[str, Any], known: type) -> dict[str, Any]:
+    """
+    This function checks the names of the options given and joins the lists among them.
+
+    Python does not check the names of ``**filters`` when it runs, so a
+    misspelt one would go unnoticed and its filter would not be applied.
+
+    Args:
+        given: The options given.
+        known: The ``TypedDict`` with the options of the method.
+
+    Returns:
+        The options, each list as comma-separated text (so names that can be
+        read only once, from a generator, hold for every page).
+
+    Raises:
+        ValueError: If an option is not one of ``known``.
+    """
+    if unknown := sorted(given.keys() - known.__annotations__.keys()):
+        msg = (
+            f"unknown option {', '.join(map(repr, unknown))}; besides its own "
+            f"arguments this method takes {', '.join(known.__annotations__)}."
+        )
+        raise ValueError(msg)
+    return {
+        name: _names(value, name) if name in _LIST_OPTIONS else value
+        for name, value in given.items()
+    }
 
 
 def _paging(max_items: int, offset: int, most: int) -> list[tuple[str, str]]:
@@ -1207,7 +1255,7 @@ def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
         The query parameters, in a fixed order.
     """
     # A plain dict: the loops below look keys up by name.
-    given: dict[str, Any] = dict(filters)
+    given = _options(filters, SearchFilters)
     params: list[tuple[str, str]] = []
     if "from_date" in given:
         params.append(("from", api_timestamp(given["from_date"])))
@@ -1218,10 +1266,6 @@ def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
         ("doc_type", "type"),
         ("collection", "collection"),
         ("fields", "fields"),
-    ):
-        if key in given:
-            params.append((name, _names(given[key])))
-    for key, name in (
         ("title", "titleSearch"),
         ("language", "language"),
         ("min_language_confidence", "minLanguageConfidence"),
@@ -1244,21 +1288,22 @@ def _image_params(filters: ImageFilters) -> list[tuple[str, str]]:
     Returns:
         The query parameters, in a fixed order.
     """
+    given = _options(filters, ImageFilters)
     params: list[tuple[str, str]] = []
-    if "from_date" in filters:
-        params.append(("from", _image_stamp(filters["from_date"])))
-    if "to_date" in filters:
-        params.append(("to", _image_stamp(filters["to_date"], end=True)))
-    if "site" in filters:
-        params.append(("siteSearch", _names(filters["site"])))
-    if "image_type" in filters:
-        params.append(("type", _names(filters["image_type"])))
-    if "size" in filters:
-        params.append(("size", str(filters["size"])))
-    if "collection" in filters:
-        params.append(("collection", _names(filters["collection"])))
-    if "safe_search" in filters:
-        params.append(("safeSearch", "on" if filters["safe_search"] else "off"))
+    if "from_date" in given:
+        params.append(("from", _image_stamp(given["from_date"])))
+    if "to_date" in given:
+        params.append(("to", _image_stamp(given["to_date"], end=True)))
+    if "site" in given:
+        params.append(("siteSearch", given["site"]))
+    if "image_type" in given:
+        params.append(("type", given["image_type"]))
+    if "size" in given:
+        params.append(("size", str(given["size"])))
+    if "collection" in given:
+        params.append(("collection", given["collection"]))
+    if "safe_search" in given:
+        params.append(("safeSearch", "on" if given["safe_search"] else "off"))
     return params
 
 
@@ -1272,6 +1317,7 @@ def _history_params(options: HistoryFilters) -> list[tuple[str, str]]:
     Returns:
         The query parameters; one ``filter`` per filter.
     """
+    _options(options, HistoryFilters)  # refuses unknown names
     params: list[tuple[str, str]] = []
     if "match_type" in options:
         params.append(("matchType", str(options["match_type"])))

@@ -26,7 +26,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence  # For the name-list type
+    from collections.abc import Iterable  # For the name-list type
 
 #: What the date arguments accept: a timestamp prefix as text or a number
 #: (``"2000"``, ``2000``, ``"2000-05-11"``, ``"20000511203001"``), a
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 type DateLike = str | int | date | datetime
 
 #: One name or several: ``"pdf"``, ``"pdf,doc"`` or ``["pdf", "doc"]``.
-type Names = str | Sequence[str]
+type Names = str | Iterable[str]
 
 # The format of a valid timestamp prefix, by length: year, month, day, hour,
 # minute, second.
