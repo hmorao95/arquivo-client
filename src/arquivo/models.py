@@ -165,9 +165,11 @@ class ImageFilters(TypedDict, total=False):
 
     Attributes:
         from_date: Earliest capture date (``from``; the service's default is
-            1996).
+            1996); a shorter prefix is the start of its period.
         to_date: Latest capture date (``to``; the service's default is the
-            end of last year).
+            end of last year); a shorter prefix is the end of its period, so
+            ``2015-06`` keeps all of June 2015. The client completes both, as
+            the image search reads only years and 14-digit times as meant.
         site: Sites to search (``siteSearch``); ``*.host`` includes
             subdomains.
         image_type: Image types (``type``), such as ``jpeg``, ``png``,

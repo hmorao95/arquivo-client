@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `images`, `iter_images`, `images_page` and `arquivo images` searched the
+  wrong dates unless `from_date` and `to_date` were a year or a full
+  14-digit time (or a `datetime`). The image search adds the end of a *year*
+  to any shorter date: `to_date="2015-06"` ended on 13 June,
+  `to_date=date(2015, 6, 30)` on 3 July, and `from_date="2015-06-01 12:30"`
+  started in August 2018. The client now sends the exact start and end of the
+  month, day, hour or minute. Every release up to 0.2.1 has this fault. **Run
+  again every saved image search with such a date** (a month, a day, an hour
+  or a minute at either end). `search` and `history` read these dates
+  correctly.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

@@ -573,6 +573,91 @@ def test_images_filters_are_sent(client):
     }
 
 
+# Capture times on both sides of the ends of a year, a month, a leap month, a day,
+# an hour and a minute.
+_IMAGE_STAMPS = [
+    "20141231235959",
+    "20150101000000",
+    "20150531235959",
+    "20150601000000",
+    "20150615115959",
+    "20150615120000",
+    "20150615123000",
+    "20150615123059",
+    "20150615123100",
+    "20150615125959",
+    "20150615130000",
+    "20150630000000",
+    "20150630235959",
+    "20150701000000",
+    "20151231235959",
+    "20160101000000",
+    "20160201000000",
+    "20160229235959",
+    "20160301000000",
+]
+
+
+def _image_bound(text, rest):
+    """
+    This function reads a date as the image search does.
+
+    Fourteen digits are read as they are. Anything else gets the start or the
+    end of a year added, whatever its length, and the last field, the
+    seconds, takes every digit left over.
+    """
+    if len(text) != 14:
+        text += rest
+    year, month, day, hour, minute = (
+        int(text[a:b]) for a, b in ((0, 4), (4, 6), (6, 8), (8, 10), (10, 12))
+    )
+    return dt.datetime(year, month, 1) + dt.timedelta(  # ruff: ignore[call-datetime-without-tzinfo] - only compared with its like
+        days=day - 1, hours=hour, minutes=minute, seconds=int(text[12:])
+    )
+
+
+def _image_service():
+    """This function serves made-up images captured at ``_IMAGE_STAMPS``, between the dates asked for."""
+
+    def answer(request):
+        """This function answers with the images between ``from`` and ``to``."""
+        query = dict(parse_qsl(urlsplit(request.url).query))
+        first = _image_bound(query["from"], "0101000000")
+        last = _image_bound(query["to"], "1231235959")
+        items = [
+            {"imgTstamp": s, "imgLinkToArchive": f"https://arquivo.pt/wayback/{s}"}
+            for s in _IMAGE_STAMPS
+            if first <= _image_bound(s, "") <= last
+        ]
+        return 200, {}, json.dumps({"responseItems": items, "totalItems": len(items)})
+
+    responses.add_callback(responses.GET, f"{BASE}/imagesearch", answer)
+
+
+@pytest.mark.parametrize(
+    ("from_date", "to_date", "first", "last"),
+    [
+        (2015, 2015, "20150101000000", "20151231235959"),
+        ("2015-06", "2015-06", "20150601000000", "20150630235959"),
+        ("2016-02", "2016-02", "20160201000000", "20160229235959"),
+        (dt.date(2015, 6, 30), "20150630", "20150630000000", "20150630235959"),
+        ("2015-06-15 12", "2015-06-15 12", "20150615120000", "20150615125959"),
+        ("2015-06-15 12:30", "201506151230", "20150615123000", "20150615123059"),
+        ("20150615123059", "20150615123100", "20150615123059", "20150615123100"),
+        (2015, "2015-06", "20150101000000", "20150630235959"),
+    ],
+)
+@responses.activate
+def test_images_dates_cover_their_whole_period(client, from_date, to_date, first, last):
+    """This function checks that a short date starts and ends an image search where its period does."""
+    _image_service()
+    frame = client.images("lisboa", from_date=from_date, to_date=to_date)
+    kept = [s for s in _IMAGE_STAMPS if first <= s <= last]
+    assert frame["imgTstamp"].tolist() == kept
+    pages = client.iter_images("lisboa", from_date=from_date, to_date=to_date)
+    assert [item["imgTstamp"] for item in pages] == kept
+
+
 @responses.activate
 def test_images_safe_search_on(client):
     """This function checks that ``safe_search=True`` sends ``on``."""

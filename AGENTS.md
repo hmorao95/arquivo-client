@@ -198,6 +198,10 @@ them. Write for those readers.
 - **CDX** answers `output=json` as NDJSON (`text/x-ndjson`), every value a
   string (`status`, `length`, `offset`); no capture is an empty 200 body.
   `limit` is capped at 100,000 (also the default when omitted).
+- **Image search dates**: `from` and `to` are read as meant only as a year or
+  as 14 digits. To any other length the service adds `0101000000` or
+  `1231235959` and reads the result leniently (`to=201506` ends on 13 June,
+  `to=20150630` on 3 July), so `_image_stamp` completes them.
 - **Image search**: `maxItems` capped at 200; `imgTitle`, `imgAlt`,
   `imgCaption` and `collection` are lists; `imgDigest` (64 hex characters)
   comes by default although the docs list it as hidden; `safeSearch` is on by

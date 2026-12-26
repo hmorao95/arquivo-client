@@ -19,6 +19,7 @@ UTC datetimes.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import calendar  # For the last day of a month
 import json  # For decoding CDX lines
 import re  # For the replay path of a final URL
 from typing import (
@@ -1114,6 +1115,34 @@ def _paging(max_items: int, offset: int, most: int) -> list[tuple[str, str]]:
     return [("maxItems", str(max_items)), ("offset", str(offset))]
 
 
+def _image_stamp(value: DateLike, *, end: bool = False) -> str:
+    """
+    This function converts a date into the timestamp the image search reads as meant.
+
+    The image search reads a year or a full 14-digit timestamp. To any other
+    length it adds the start or the end of a *year*: ``to=201506`` would end
+    on 13 June and ``to=20150630`` on 3 July. A month, day, hour or minute is
+    therefore completed here.
+
+    Args:
+        value: The date.
+        end: ``True`` for the end of the period ``value`` names, ``False``
+            for its start.
+
+    Returns:
+        The timestamp: a year, or 14 digits.
+    """
+    stamp = api_timestamp(value)
+    if len(stamp) in {4, 14}:
+        return stamp
+    if not end:
+        return stamp + "YYYYMM01000000"[len(stamp) :]
+    if len(stamp) == len("YYYYMM"):
+        days = calendar.monthrange(int(stamp[:4]), int(stamp[4:]))[1]
+        stamp += str(days)
+    return stamp + "YYYYMMDD235959"[len(stamp) :]
+
+
 def _search_params(filters: SearchFilters) -> list[tuple[str, str]]:
     """
     This function builds the full-text search filter parameters.
@@ -1164,9 +1193,9 @@ def _image_params(filters: ImageFilters) -> list[tuple[str, str]]:
     """
     params: list[tuple[str, str]] = []
     if "from_date" in filters:
-        params.append(("from", api_timestamp(filters["from_date"])))
+        params.append(("from", _image_stamp(filters["from_date"])))
     if "to_date" in filters:
-        params.append(("to", api_timestamp(filters["to_date"])))
+        params.append(("to", _image_stamp(filters["to_date"], end=True)))
     if "site" in filters:
         params.append(("siteSearch", _names(filters["site"])))
     if "image_type" in filters:

@@ -46,8 +46,10 @@ What the options mean:
 
 - **Dates** (`from_date`, `to_date`, `closest`) take a timestamp prefix as
   text or a number (`2000`, `"2000-05"`, `"2000-05-11"`, `"20000511203001"`),
-  a `date` or a `datetime` (converted to UTC). Arquivo.pt reads a short `to`
-  as the *end* of its period, so `to_date=2005` keeps all of 2005.
+  a `date` or a `datetime` (converted to UTC). A short `to_date` is the *end*
+  of its period: `2005` keeps all of 2005, `"2005-06"` all of June and
+  `date(2005, 6, 30)` the whole day. A `datetime` is an exact moment, even at
+  midnight.
 - **Timestamps** of captures are 14 digits, `YYYYMMDDhhmmss`, in UTC, and are
   the time of the *crawl*, not of publication. `metadata` and
   `extracted_text` need the exact one (take it from `history` or `search`);

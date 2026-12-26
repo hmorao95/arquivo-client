@@ -178,6 +178,15 @@ def test_images():
 
 
 @responses.activate
+def test_images_of_one_month():
+    """This function checks that ``--from-date`` and ``--to-date`` of a month ask for all of it."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    main(["images", "lisboa", "--from-date", "2015-06", "--to-date", "2015-06"])
+    sent = sent_params(0)
+    assert (sent["from"], sent["to"]) == ("20150601000000", "20150630235959")
+
+
+@responses.activate
 def test_metadata():
     """This function checks that ``arquivo metadata`` prints one row; the timestamp stays text."""
     add_json(
