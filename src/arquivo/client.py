@@ -502,7 +502,8 @@ class ArquivoClient(BaseClient):
         With both ``from_date`` and ``to_date``, Arquivo.pt chooses the
         documents of a page first and then drops those without a capture
         between the dates, so a page can be short or empty while later pages
-        hold results. Such a search goes on over empty pages as long as the
+        hold results. The same holds for any two of a date, ``site`` and
+        ``collection``. Such a search goes on over empty pages as long as the
         service names a next page. It ends, with a warning in the log, after
         1,000 places or ten pages without a new result, whichever is further.
         For a few days or less, use a large ``page_size``: far fewer requests

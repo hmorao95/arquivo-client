@@ -526,6 +526,21 @@ def test_search_between_dates_ends_after_a_long_gap(
     assert f"offset={resume}" in caplog.text
 
 
+@responses.activate
+def test_search_goes_on_from_the_offset_named(client, caplog):
+    """This function checks that a search continued at the offset of the warning loses and repeats nothing."""
+    _gapped_service([3, 49, 1099, 1100, 1600], 2000)
+    options = {"from_date": 20050312, "to_date": 20050312, "all_pages": True}
+    first = client.search("inventada", **options)
+    offset = int(caplog.text.partition("offset=")[2].partition(".")[0])
+    assert offset == 1050
+    second = client.search("inventada", offset=offset, **options)
+    found = [*first["linkToArchive"], *second["linkToArchive"]]
+    assert [int(link.rpartition("/")[2]) for link in found] == [3, 49, 1099, 1100, 1600]
+    assert len(responses.calls) == 40
+    assert len(caplog.records) == 1
+
+
 @pytest.mark.parametrize(
     "filters",
     [{}, {"to_date": 2005}, {"from_date": 2005}, {"site": "exemplo.pt"}],

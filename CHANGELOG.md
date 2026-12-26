@@ -32,11 +32,13 @@ results to fetch again.
   whichever is further, and then logs a warning with the `offset` to go on
   from. It does the same for any two of a date, `site` and `collection`, which
   the service checks in the same way according to its published source code.
-  **Run again the saved searches over all pages between two dates that are a
-  few days or less apart**, or that used a small `max_items`. Over a month or
-  more in which much was archived, with 50 results a page, an empty page is
-  unlikely. A search with only one of the two dates, and no `site` or
-  `collection`, is not affected.
+  Such a search can take many more requests than before: use `max_items=500`,
+  which needs about a tenth of those of the default. **Run again the saved
+  searches over all pages between two dates that are a few days or less
+  apart**, or that used a small `max_items`. Over a month or more in which much
+  was archived, with 50 results a page, an empty page is unlikely. A search
+  with only one of the two dates, and no `site` or `collection`, is not
+  affected.
 - `search`, `iter_search`, `search_page` and `arquivo search` took a search
   that had failed inside Arquivo.pt for one that found nothing: an empty
   frame, or, over all pages, the results up to there as if they were all. When

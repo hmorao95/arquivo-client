@@ -137,7 +137,7 @@ What the options mean:
   and `max_items=500`: with small pages the same search takes many more
   requests. It ends after 1,000 places or ten pages (whichever is further)
   without a new result, with a warning in the log that names the `offset` to
-  go on from.
+  go on from. The same holds for any two of a date, `site` and `collection`.
 - **History**: `history` returns at most `limit` lines of the index, oldest
   first: 1,000 by default, 100,000 at most. When the answer is as long as the
   limit, a warning in the log says that there may be more. The index has a line
