@@ -188,6 +188,15 @@ def test_images_of_one_month():
 
 
 @responses.activate
+def test_images_of_two_sites():
+    """This function checks that a list with a space after the comma asks for every name in it."""
+    add_json("/imagesearch", "imagesearch_lisboa")
+    main(["images", "lisboa", "--site", "a.pt, b.pt", "--image-type", "jpeg, png"])
+    sent = sent_params(0)
+    assert (sent["siteSearch"], sent["type"]) == ("a.pt,b.pt", "jpeg,png")
+
+
+@responses.activate
 def test_metadata():
     """This function checks that ``arquivo metadata`` prints one row; the timestamp stays text."""
     add_json(

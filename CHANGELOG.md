@@ -9,17 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+Every release up to 0.2.1 has the faults below. The entries say which saved
+results to fetch again.
+
 - `images`, `iter_images`, `images_page` and `arquivo images` searched the
   wrong dates unless `from_date` and `to_date` were a year or a full
-  14-digit time (or a `datetime`). The image search adds the end of a *year*
-  to any shorter date: `to_date="2015-06"` ended on 13 June,
+  14-digit time (or a `datetime`). To any shorter date the image search adds
+  the start or the end of a *year*: `to_date="2015-06"` ended on 13 June,
   `to_date=date(2015, 6, 30)` on 3 July, and `from_date="2015-06-01 12:30"`
   started in August 2018. The client now sends the exact start and end of the
-  month, day, hour or minute. Every release up to 0.2.1 has this fault. **Run
-  again every saved image search with such a date** (a month, a day, an hour
-  or a minute at either end). `search` and `history` read these dates
-  correctly.
-
+  month, day, hour or minute. **Run again every saved image search with such a
+  date** (a month, a day, an hour or a minute at either end). `search` and
+  `history` read these dates correctly.
 - `search(all_pages=True)`, `iter_search` and `arquivo search --all-pages`
   with both `from_date` and `to_date` stopped at the first empty page, without
   a word, though later pages held results. Arquivo.pt chooses the documents of
@@ -29,14 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   none. The client now goes on over empty pages while the service names a next
   page. It ends after 1,000 places or ten pages without a new result,
   whichever is further, and then logs a warning with the `offset` to go on
-  from. It does the same for a date with `site` or `collection`, which the
-  service checks in the same way according to its published source code. Every
-  release up to 0.2.1 has this fault. **Run again the saved searches over all
-  pages between two dates that are a few days or less apart**, or that used a
-  small `max_items`. Over a month or more in which much was archived, with 50
-  results a page, an empty page is unlikely. A search with only one of the two
-  dates, and no `site` or `collection`, is not affected.
-
+  from. It does the same for any two of a date, `site` and `collection`, which
+  the service checks in the same way according to its published source code.
+  **Run again the saved searches over all pages between two dates that are a
+  few days or less apart**, or that used a small `max_items`. Over a month or
+  more in which much was archived, with 50 results a page, an empty page is
+  unlikely. A search with only one of the two dates, and no `site` or
+  `collection`, is not affected.
 - `search`, `iter_search`, `search_page` and `arquivo search` took a search
   that had failed inside Arquivo.pt for one that found nothing: an empty
   frame, or, over all pages, the results up to there as if they were all. When
@@ -47,41 +47,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   happened: **run again any full-text search that was empty or shorter than
   expected**. A search that Arquivo.pt cuts short for lack of time still looks
   like any other.
-
 - `history` gave a wrong time of day in `datetime` for old captures whose
   timestamp has fewer than 14 digits: `200011181019` became 10:01:09 instead
   of 10:19. It is now read to the precision given (10:19:00). `timestamp` was
   right, so a saved file need not be fetched again: **recompute `datetime` from
   `timestamp`** where that is shorter than 14 digits. `parse_timestamp` made
   the same mistake and now raises a `ValueError` for anything but 14 digits,
-  as its documentation says. Every release up to 0.2.1 has this fault.
-
+  as its documentation says.
 - Dates without leading zeros, or with the year last, could be read as
   another period: `"2000-1-1"` as November 2000, `"2000-1-2"` as December 2000,
   `"1/5/2010"` as the year 1520. They now raise a `ValueError` that names the
   accepted form, in `from_date`, `to_date`, `closest` and the timestamp of
-  `page`, `metadata` and `extracted_text`; so does a year before 1900. Every
-  release up to 0.2.1 has this fault. Run again any call that was given such a
-  date.
-
+  `page`, `metadata` and `extracted_text`; so does a year before 1900. Run
+  again any call that was given such a date.
 - An option that a method does not know was ignored, so its filter was not
   applied: `history(url, filter="status:200")` returned captures of every
   status (the option is `filters`), `history(url, max_results=5000)` stopped at
   1,000 (`limit`) and `search("euro", type="pdf")` returned every type
   (`doc_type`). Such an option now raises a `ValueError` that lists the
-  options. The command line refused them already. Every release up to 0.2.1
-  has this fault. **Run again the calls that now raise.**
+  options. The command line refused them already. **Run again the calls that
+  now raise.**
 - `images`, `iter_images` and `arquivo images` with a string such as
-  `site="publico.pt, expresso.pt"` left out every site after the first, because
+  `site="publico.pt, sapo.pt"` left out every site after the first, because
   the image search takes the space for part of the name. `image_type` was sent
   in the same way. Spaces around names are now dropped, for all lists and all
-  methods. Every release up to 0.2.1 has this fault. **Run again the saved
-  image searches with a space after a comma**; lists and strings without
-  spaces were right.
+  methods. **Run again the saved image searches with a space after a comma**;
+  lists and strings without spaces were right.
 - An empty list, such as `site=[]`, searched everything, as Arquivo.pt drops an
   empty filter. It now raises a `ValueError`. A list from a generator filtered
   the first page only, with `all_pages=True`; it now holds for every page.
-
 - `history` said nothing when the answer was cut at `limit`, and the README
   promised every capture although the default is the oldest 1,000 lines. The
   client now logs a warning when as many lines come back as the limit, and the
@@ -97,7 +91,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation of `history` promised one row per capture. The index has a
   line for each archive file that holds a capture, so old captures can have two
   rows or more. The rows are unchanged; the README says how to count captures.
-
 - `ArchivedPage.text`, and `arquivo page` without `--out`, turned the euro
   sign, dashes and curly quotes into control or replacement characters on pages
   that name `iso-8859-1`, `latin1` or `us-ascii` as their charset. Such pages
