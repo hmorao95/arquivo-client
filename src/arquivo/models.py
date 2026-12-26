@@ -219,9 +219,12 @@ class HistoryFilters(TypedDict, total=False):
             period).
         filters: CDX filters, each ``[!][=|~]field:expression``, such as
             ``"status:200"`` or ``"!mime:text/html"`` (repeatable ``filter``).
-        collapse_time: Collapse consecutive captures whose timestamps share
-            this many leading digits (``collapseTime``; ``8`` keeps one a
-            day).
+        collapse_time: Drop a line whose status and first digits of the
+            timestamp (this many) are those of the line before it
+            (``collapseTime``). For one URL, ``8`` keeps about one capture a
+            day. The URL is not compared: with a prefix, host or domain,
+            whole URLs captured on the same day as the one before them are
+            dropped too.
         sort: ``reverse`` (newest first) or ``closest`` (``sort``).
         closest: Sort by distance from this time (``closest``; exact URLs
             only).

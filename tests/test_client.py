@@ -667,6 +667,52 @@ def test_history_options_are_sent(client):
     assert "collapseTime=8&sort=closest&closest=20000511" in url
 
 
+def _index_lines(count):
+    """This function returns made-up index lines, one a day from 1 January 2001."""
+    first = dt.date(2001, 1, 1)
+    days = (first + dt.timedelta(days=n) for n in range(count))
+    return "\n".join(json.dumps({"timestamp": f"{day:%Y%m%d}120000"}) for day in days)
+
+
+@pytest.mark.parametrize(("sent", "warned"), [(9, False), (10, True)])
+@responses.activate
+def test_history_says_when_the_limit_is_reached(client, caplog, sent, warned):
+    """This function checks that an answer as long as the limit is reported as probably cut."""
+    add_body("/wayback/cdx", _index_lines(sent), content_type="text/x-ndjson")
+    assert len(client.history("exemplo.pt", limit=10)) == sent
+    assert [r.levelname for r in caplog.records] == ["WARNING"] * warned
+    assert ("limit of 10" in caplog.text) is warned
+
+
+@responses.activate
+def test_history_says_when_the_default_limit_is_reached(client, caplog):
+    """This function checks that a plain call that returns 1,000 captures says that there may be more."""
+    add_body("/wayback/cdx", _index_lines(1000), content_type="text/x-ndjson")
+    assert len(client.history("exemplo.pt")) == 1000
+    assert "limit of 1000" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("url", "options", "warned"),
+    [
+        ("exemplo.pt", {"match_type": "domain"}, True),
+        ("exemplo.pt", {"match_type": "prefix"}, True),
+        ("*.exemplo.pt", {}, True),
+        ("exemplo.pt/noticias/*", {}, True),
+        ("exemplo.pt", {"match_type": "exact"}, False),
+        ("exemplo.pt", {}, False),
+    ],
+)
+@responses.activate
+def test_history_says_that_collapsing_can_drop_urls(
+    client, caplog, url, options, warned
+):
+    """This function checks that ``collapse_time`` over several URLs warns that whole URLs can be missing."""
+    add_body("/wayback/cdx", raw("cdx_bportugal.jsonl"), content_type="text/x-ndjson")
+    client.history(url, collapse_time=8, **options)
+    assert ("collapse_time" in caplog.text) is warned
+
+
 @responses.activate
 def test_history_single_filter_and_polars(client):
     """This function checks one filter given as text, and polars output."""

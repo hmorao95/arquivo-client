@@ -212,7 +212,10 @@ them. Write for those readers.
   error shape; its success body is `text/plain;charset=UTF-8`.
 - **CDX** answers `output=json` as NDJSON (`text/x-ndjson`), every value a
   string (`status`, `length`, `offset`); no capture is an empty 200 body.
-  `limit` is capped at 100,000 (also the default when omitted).
+  `limit` is capped at 100,000 (also the default when omitted). Old captures
+  have a line per archive file (60 lines for 28 captures of bportugal.pt in
+  2000) and some have timestamps of 12 digits. `collapseTime` compares each
+  line with the one before it by timestamp prefix and status only, not by URL.
 - **Image search dates**: `from` and `to` are read as meant only as a year or
   as 14 digits. To any other length the service adds `0101000000` or
   `1231235959` and reads the result leniently (`to=201506` ends on 13 June,

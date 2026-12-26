@@ -80,7 +80,8 @@ with ArquivoClient() as client:
     # One capture's metadata (exact 14-digit timestamp).
     client.metadata("https://bportugal.pt/", "20000511203001")
 
-    # Every capture of a URL, or of a whole domain, from the CDX index.
+    # The captures of a URL, or of a whole domain, from the CDX index: the
+    # oldest 1,000 lines, unless limit says otherwise (up to 100,000).
     client.history("bportugal.pt", to_date=2001)
     client.history(
         "bportugal.pt", match_type="domain", filters="status:200", limit=5000
@@ -137,6 +138,20 @@ What the options mean:
   requests. It ends after 1,000 places or ten pages (whichever is further)
   without a new result, with a warning in the log that names the `offset` to
   go on from.
+- **History**: `history` returns at most `limit` lines of the index, oldest
+  first: 1,000 by default, 100,000 at most. When the answer is as long as the
+  limit, a warning in the log says that there may be more. The index has a line
+  for each archive file that holds a capture, so an old capture can have two
+  rows or more (same `url`, `timestamp` and `digest`, another `filename`), and
+  they count towards the limit. To count captures, first use
+  `drop_duplicates(["url", "timestamp", "digest"])`.
+- **`collapse_time`** drops a line whose status and first digits of the
+  timestamp are those of the line before it: for one URL, `8` keeps about one
+  capture a day. It does not compare the URL, so with `match_type` `prefix`,
+  `host` or `domain` it also drops whole URLs that were captured on the same
+  day as the one before them in the list; a warning in the log says so. For one
+  capture a day of each page, leave it out there and keep the first row of each
+  `urlkey` and day.
 - `search_page`, `images_page`, `metadata_raw` and `history_raw` return the
   decoded answers as the service sent them.
 
@@ -196,9 +211,10 @@ inside a uv project, prefix with `uv run`).
 arquivo search "banco de portugal" --from-date 2000 --to-date 2005 --max-items 20 --out results.csv
 arquivo search euro --site bportugal.pt --doc-type pdf --all-pages --max-results 200
 
-# Captures of a URL (CDX), of a whole domain, one a day
+# Captures of a URL (CDX), one a day, and of a whole domain
 arquivo history bportugal.pt
-arquivo history bportugal.pt --match-type domain --collapse-time 8 --cdx-filter status:200
+arquivo history bportugal.pt --collapse-time 8 --cdx-filter status:200
+arquivo history bportugal.pt --match-type domain --cdx-filter status:200 --limit 20000
 
 # Image search
 arquivo images lisboa --size lg --max-items 10
@@ -223,7 +239,8 @@ traceback goes to the log.
 
 The library logs to the `arquivo` logger and stays silent until you attach a
 handler: each request (its path and query, HTTP status and time) at `DEBUG`,
-one summary per call at `INFO`, retries at `WARNING`.
+one summary per call at `INFO`, retries and results that may be incomplete at
+`WARNING`.
 
 ```python
 import logging

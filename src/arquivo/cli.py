@@ -15,7 +15,7 @@ Examples:
 
         arquivo search "banco de portugal" --from-date 2000 --to-date 2005 --max-items 20 --out results.csv
 
-    Every capture of a site, and image search::
+    The captures of a URL, and image search::
 
         arquivo history bportugal.pt --to-date 2001
         arquivo images lisboa --max-items 10
@@ -243,11 +243,13 @@ class ArquivoCLI:
             match_type: ``exact`` (default), ``prefix``, ``host`` or ``domain``.
             from_date: Earliest capture.
             to_date: Latest capture.
-            limit: Most captures (1 to 100,000).
+            limit: Most index lines, oldest first (1 to 100,000). A capture
+                held in several archive files has several lines.
             cdx_filter: One CDX filter, such as ``status:200`` or
                 ``!mime:text/html``.
-            collapse_time: Keep one capture per this many leading timestamp
-                digits (``8``: one a day).
+            collapse_time: For one URL, keep one capture per this many
+                leading timestamp digits (``8``: about one a day). With a
+                prefix, host or domain, whole URLs are dropped too.
             out: Write to this file instead of printing CSV.
 
         Returns:

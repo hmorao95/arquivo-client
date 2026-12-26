@@ -697,12 +697,15 @@ class ArquivoClient(BaseClient):
 
         Args:
             url: The URL (or prefix, host or domain with ``match_type``).
-            limit: Most captures returned (1 to 100,000).
+            limit: Most index lines returned (1 to 100,000; 1,000 by
+                default). A warning in the log says when the answer is as
+                long as that.
             **options: See :class:`~arquivo.models.HistoryFilters`.
 
         Returns:
-            One dict per capture, oldest first unless ``sort`` says
-            otherwise; an empty list when there is none.
+            One dict per index line, oldest first unless ``sort`` says
+            otherwise; an empty list when there is none. A capture held in
+            several archive files has several lines.
 
         Raises:
             ValueError: If ``limit`` is out of range.
@@ -729,6 +732,23 @@ class ArquivoClient(BaseClient):
                 raise ArquivoResponseError(msg)
             records.append(record)
         _log.info("CDX %s: %d captures", url, len(records))
+        if len(records) >= limit:
+            _log.warning(
+                "CDX %s: the answer reached the limit of %d lines, so there may be "
+                "more captures. Raise limit (up to %d) or narrow the dates.",
+                url,
+                limit,
+                CDX_MAX_LIMIT,
+            )
+        several = options.get("match_type", "exact") != "exact"
+        if "collapse_time" in options and (
+            several or str(url).startswith("*.") or str(url).endswith("*")
+        ):
+            _log.warning(
+                "CDX %s: collapse_time compares each line with the one before it "
+                "whatever its URL, so whole URLs can be missing.",
+                url,
+            )
         return records
 
     @overload
@@ -767,20 +787,25 @@ class ArquivoClient(BaseClient):
                 ``"https://www.bportugal.pt/page"``; with
                 ``match_type="prefix"``, ``"host"`` or ``"domain"``, a prefix,
                 host or domain.
-            limit: Most captures returned (1 to 100,000; 1,000 by default).
+            limit: Most index lines returned (1 to 100,000; 1,000 by
+                default). A warning in the log says when the answer is as
+                long as that, so there may be more captures.
             as_polars: Return a :class:`polars.DataFrame`.
             **options: ``match_type``, ``from_date``, ``to_date``,
                 ``filters``, ``collapse_time``, ``sort`` and ``closest``;
                 see :class:`~arquivo.models.HistoryFilters`.
 
         Returns:
-            One row per capture: ``datetime`` (UTC, parsed from
+            One row per line of the index: ``datetime`` (UTC, parsed from
             ``timestamp``), then ``urlkey``, ``timestamp`` (the text
             the replay and metadata calls take, 14 digits or, for some old
             captures, fewer), ``url``, ``mime``,
             ``status``, ``length`` and ``offset`` (nullable integers),
             ``digest``, ``filename``, ``collection``, ``source`` and
-            ``source-coll``.
+            ``source-coll``. The index has a line for each archive file that
+            holds a capture, so an old capture can have two rows or more,
+            which differ in ``filename`` and ``offset``; count captures after
+            ``drop_duplicates(["url", "timestamp", "digest"])``.
         """
         frame = _frame(
             self.history_raw(url, limit=limit, **options),

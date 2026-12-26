@@ -82,6 +82,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empty filter. It now raises a `ValueError`. A list from a generator filtered
   the first page only, with `all_pages=True`; it now holds for every page.
 
+- `history` said nothing when the answer was cut at `limit`, and the README
+  promised every capture although the default is the oldest 1,000 lines. The
+  client now logs a warning when as many lines come back as the limit, and the
+  README names the default. The limit itself is unchanged. **Fetch again, with
+  a higher `limit`, the saved histories with exactly 1,000 rows** (or exactly
+  the limit asked for) if you need the later captures.
+- The README, the documentation and the command line help promised one capture
+  a day for a whole domain with `collapse_time=8`. Arquivo.pt compares each
+  line with the one before it whatever its URL, so whole URLs can be missing.
+  The texts now say so, and the client logs a warning when `collapse_time` is
+  used with a prefix, host or domain. **Fetch again, without `collapse_time`,
+  the saved histories made that way** if you need every URL.
+- The documentation of `history` promised one row per capture. The index has a
+  line for each archive file that holds a capture, so old captures can have two
+  rows or more. The rows are unchanged; the README says how to count captures.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed
