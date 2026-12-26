@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Fixed
 
 Every release up to 0.2.1 has the faults below. The entries say which saved
@@ -230,7 +232,8 @@ results to fetch again.
 - Network-free test suite on recorded real answers, one opt-in live test,
   Sphinx docs, CI, docs and release-triggered publish workflows.
 
-[Unreleased]: https://github.com/hmorao95/arquivo-client/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/hmorao95/arquivo-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/hmorao95/arquivo-client/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/hmorao95/arquivo-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/hmorao95/arquivo-client/compare/03ea963abf72...v0.2.0
 [0.1.0]: https://github.com/hmorao95/arquivo-client/tree/03ea963abf72
