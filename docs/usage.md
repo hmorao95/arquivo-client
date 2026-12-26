@@ -176,5 +176,7 @@ message in `detail`); a missing capture or text raises its subclass
 `ArquivoNotFoundError` (also for a metadata lookup that finds nothing, which
 the service answers with HTTP 200 and no items); HTTP 429 raises
 `ArquivoRateLimitError`. A success answer in an unexpected shape raises
-`ArquivoResponseError` (also a `ValueError`). Bad arguments raise
-`ValueError` before any request is sent.
+`ArquivoResponseError` (also a `ValueError`). So does a full-text search whose
+answer shows that Arquivo.pt's search engine did not reply (HTTP 200, nothing
+found, and yet a next page), once three retries have not helped. Bad arguments
+raise `ValueError` before any request is sent.

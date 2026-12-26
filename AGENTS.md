@@ -191,6 +191,12 @@ them. Write for those readers.
   goes on over empty pages, up to a bounded gap (`_GAP_PLACES`,
   `_GAP_PAGES`). The image search drops nothing and names a `nextPage` on
   every page, the last included, so there an empty page is the end.
+- A full-text search that **fails inside the service** (its search engine does
+  not answer) comes as HTTP 200 with no items, `estimated_nr_results` 0 and a
+  `next_page`; a search that finds nothing has no `next_page`. Read in the
+  published source and tests of the service
+  (<https://github.com/arquivo/page-search-api>), not seen live.
+  `_retry_answer` retries such an answer and `search_page` then raises.
 - `to=2005` is echoed in `request_parameters` as `20051231235959` (the end of
   the period, not the start, whatever older documentation says); `from=2000`
   as `20000000000000`.

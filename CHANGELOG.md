@@ -37,6 +37,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results a page, an empty page is unlikely. A search with only one of the two
   dates, and no `site` or `collection`, is not affected.
 
+- `search`, `iter_search`, `search_page` and `arquivo search` took a search
+  that had failed inside Arquivo.pt for one that found nothing: an empty
+  frame, or, over all pages, the results up to there as if they were all. When
+  its search engine does not answer, the service replies HTTP 200 with no
+  results, an estimate of 0 and yet a next page (read in its published source
+  code; not observed live). The client now asks again up to three times and
+  then raises `ArquivoResponseError`. A saved file does not show whether this
+  happened: **run again any full-text search that was empty or shorter than
+  expected**. A search that Arquivo.pt cuts short for lack of time still looks
+  like any other.
+
 ## [0.2.1] - 2026-12-24
 
 ### Fixed

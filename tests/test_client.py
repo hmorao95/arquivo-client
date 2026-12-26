@@ -462,6 +462,44 @@ def test_search_without_two_bounds_ends_at_an_empty_page(client, caplog, filters
     assert not caplog.records
 
 
+# What the service answers when its search engine does not: HTTP 200, nothing
+# found, and yet a next page.
+_FAILED_SEARCH = {
+    "response_items": [],
+    "estimated_nr_results": 0,
+    "next_page": "https://arquivo.pt/textsearch?q=inventada&offset=50",
+}
+
+
+@responses.activate
+def test_failed_search_is_retried(client, sleeps):
+    """This function checks that an answer of a search engine that is down is asked for again."""
+    add_json("/textsearch", _FAILED_SEARCH)
+    add_json("/textsearch", "textsearch_bportugal")
+    assert len(_search(client)) == 3
+    assert len(responses.calls) == 2
+    assert sleeps
+
+
+@responses.activate
+def test_failed_search_raises(client):
+    """This function checks that a search that keeps failing raises instead of finding nothing."""
+    add_json("/textsearch", _FAILED_SEARCH)
+    with pytest.raises(ArquivoResponseError, match="search engine"):
+        client.search("inventada")
+    assert len(responses.calls) == 4
+
+
+@responses.activate
+def test_failed_page_raises(client):
+    """This function checks that a failed page does not end a search over all pages as if it were the last."""
+    first = load("textsearch_bportugal")
+    add_json("/textsearch", first, params={**SEARCH_QUERY, "offset": "0"})
+    add_json("/textsearch", _FAILED_SEARCH, params={**SEARCH_QUERY, "offset": "2"})
+    with pytest.raises(ArquivoResponseError, match="search engine"):
+        _search(client, all_pages=True)
+
+
 @responses.activate
 def test_search_page_returns_raw_answer(client):
     """This function checks that ``search_page`` returns the decoded answer."""

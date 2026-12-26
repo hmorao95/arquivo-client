@@ -352,6 +352,27 @@ class ArquivoClient(BaseClient):
         if not resp.ok:
             _raise_for_error(resp)
 
+    @override
+    def _retry_answer(self, resp: requests.Response, attempt: int) -> float | None:
+        """
+        This method retries a full-text search that failed inside Arquivo.pt.
+
+        Args:
+            resp: The answer.
+            attempt: The attempt that got it, starting at 1.
+
+        Returns:
+            Seconds to wait before asking again (the retry policy's), or
+            ``None`` for any other answer.
+        """
+        if not (resp.ok and urlsplit(resp.url).path.endswith("/textsearch")):
+            return None
+        try:
+            payload = resp.json()
+        except ValueError:
+            return None
+        return self._policy.wait(attempt) if _search_failed(payload) else None
+
     def _request(
         self, path: str, params: list[tuple[str, str]] | None, label: str
     ) -> requests.Response:
@@ -428,6 +449,8 @@ class ArquivoClient(BaseClient):
 
         Raises:
             ValueError: If an argument is out of range.
+            ArquivoResponseError: If the service's search engine did not
+                answer, also after the retries.
         """
         if not str(query).strip():
             msg = "query must not be empty."
@@ -436,6 +459,12 @@ class ArquivoClient(BaseClient):
         params += _paging(max_items, offset, TEXT_SEARCH_MAX_ITEMS)
         params += _search_params(filters)
         payload = self._get_json("/textsearch", params, "textsearch")
+        if _search_failed(payload):
+            msg = (
+                f"The search engine of Arquivo.pt did not answer the search {query!r} "
+                "(nothing found, an estimate of 0 and yet a next page); try again later."
+            )
+            raise ArquivoResponseError(msg)
         _log.info(
             "Full-text search %r: %d results of about %s",
             query,
@@ -1256,6 +1285,28 @@ def _history_params(options: HistoryFilters) -> list[tuple[str, str]]:
     if "closest" in options:
         params.append(("closest", api_timestamp(options["closest"])))
     return params
+
+
+def _search_failed(payload: object) -> bool:
+    """
+    This function tells a full-text search that failed inside Arquivo.pt from one that found nothing.
+
+    When its search engine does not answer, the service still replies HTTP
+    200, with no results and an estimate of 0, but it names a next page. A
+    search that finds nothing has no next page.
+
+    Args:
+        payload: The decoded answer.
+
+    Returns:
+        ``True`` for a failed search.
+    """
+    return (
+        isinstance(payload, dict)
+        and payload.get("estimated_nr_results") == 0
+        and not payload.get("response_items")
+        and bool(payload.get("next_page"))
+    )
 
 
 def _items(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
